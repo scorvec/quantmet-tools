@@ -11,6 +11,11 @@ Implementation notes that matter in practice:
 - Pressure derivatives use np.gradient on the ACTUAL pressure levels (second order on a non-uniform grid), the
   stability d theta/dp through ln theta in ln p (quantmet.tem.theta_p);
   horizontal derivatives are centred, periodic in longitude.
+- REGIONAL GRIDS. ``ertel_pv(..., periodic=False)`` takes a limited-area latitude-longitude grid (one-sided
+  differences and no smoothing across its edges); a rotated-pole grid is the same with the rotated coordinates as
+  lat/lon, grid-relative winds and ``f`` = 2 Omega sin(true latitude), because the spherical metric terms do not
+  depend on where the pole sits. ``ertel_pv_xy`` takes a conformal map projection (Lambert conformal, polar
+  stereographic, Mercator) from its grid spacing, map factor and Coriolis parameter.
 - POLE ROWS. A row at +-90 deg has no zonal derivative (1/cos phi) and only a one-sided meridional one; computed as
   is it reads thousands of PVU. Since 0.4.6 each pole row is the zonal mean of the PV of the row next to
   it, set before the smoothing so nothing spreads from the pole.
@@ -39,7 +44,7 @@ from .constants import A_EARTH, KAPPA, OMEGA, P0
 from .constants import G as G0
 from .tem import theta_p
 
-__all__ = ["potential_temperature", "ertel_pv", "dynamic_tropopause", "on_isentrope"]
+__all__ = ["potential_temperature", "ertel_pv", "ertel_pv_xy", "dynamic_tropopause", "on_isentrope"]
 
 
 def potential_temperature(t: np.ndarray, p_pa: np.ndarray) -> np.ndarray:
@@ -49,14 +54,27 @@ def potential_temperature(t: np.ndarray, p_pa: np.ndarray) -> np.ndarray:
 
 
 def ertel_pv(
-    t: np.ndarray, u: np.ndarray, v: np.ndarray, p_pa: np.ndarray, lat: np.ndarray, lon: np.ndarray, smooth: bool = True
+    t: np.ndarray,
+    u: np.ndarray,
+    v: np.ndarray,
+    p_pa: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    smooth: bool = True,
+    f=None,
+    periodic: bool = True,
 ):
     """Ertel PV (PVU) and theta (K) on the pressure grid for one time.
 
     t, u, v : (lev, lat, lon); p_pa : (lev,) in Pa (any order, monotonic); lat, lon in degrees, regular, lon global
     (periodic). Returns (pv, theta), both (lev, lat, lon). Southern-hemisphere PV is negative (f < 0). A row at +-90 deg
     is the zonal mean of the next row's PV (before smoothing); before 0.4.6 it was the raw finite difference, which
-    divides by the clipped cos(phi) and ran to thousands of PVU."""
+    divides by the clipped cos(phi) and ran to thousands of PVU.
+
+    f        : Coriolis parameter (s^-1), broadcastable to (lat, lon); None = 2 Omega sin(lat). For a rotated-pole
+               grid pass lat/lon in the rotated frame, u and v relative to it, and f = 2 Omega sin(true latitude).
+    periodic : False for a limited-area grid: the longitude derivative is one-sided at the east and west edges and
+               the smoothing leaves the edge columns unsmoothed instead of wrapping. The default (True) is unchanged."""
     t = np.asarray(t, float)
     u = np.asarray(u, float)
     v = np.asarray(v, float)
@@ -68,13 +86,15 @@ def ertel_pv(
     dlam = lam[1] - lam[0]
 
     def ddx(a):
+        if not periodic:
+            return np.gradient(a, lam, axis=-1) / (A_EARTH * cosphi)
         return (np.roll(a, -1, -1) - np.roll(a, 1, -1)) / (2 * dlam) / (A_EARTH * cosphi)
 
     def ddy(a):
         return np.gradient(a, phi, axis=1) / A_EARTH
 
     zeta = ddx(v) - ddy(u * cosphi) / cosphi
-    f = (2 * OMEGA * np.sin(phi))[None, :, None]
+    f = (2 * OMEGA * np.sin(phi))[None, :, None] if f is None else np.asarray(f, float)[None]
     th_p = theta_p(th, p_pa, axis=0)
     u_p = np.gradient(u, p_pa, axis=0)
     v_p = np.gradient(v, p_pa, axis=0)
@@ -86,7 +106,50 @@ def ertel_pv(
         nb = j + 1 if j + 1 < pole.size and not pole[j + 1] else j - 1
         pv[:, j] = pv[:, nb].mean(axis=-1, keepdims=True)
     if smooth:
-        pv = (pv + np.roll(pv, 1, -1) + np.roll(pv, -1, -1)) / 3.0
+        if periodic:
+            pv = (pv + np.roll(pv, 1, -1) + np.roll(pv, -1, -1)) / 3.0
+        else:
+            pv[..., 1:-1] = (pv[..., :-2] + pv[..., 1:-1] + pv[..., 2:]) / 3.0
+        pv[:, 1:-1] = (pv[:, :-2] + pv[:, 1:-1] + pv[:, 2:]) / 3.0
+    return pv, th
+
+
+def ertel_pv_xy(t, u, v, p_pa, dx: float, dy: float, f, map_factor=1.0, smooth: bool = True):
+    """Ertel PV (PVU) and theta (K) on a conformal map projection (Lambert conformal, polar stereographic, Mercator)
+    for one time:
+        PV = -g [ (zeta + f) d theta/dp - (dv/dp) m d theta/dX + (du/dp) m d theta/dY ],
+        zeta = m^2 [ d(v/m)/dX - d(u/m)/dY ]
+    with X, Y the projection coordinates (m), m the map factor (projection distance per Earth distance) and u, v the
+    GRID-relative wind components (rotate Earth-relative winds to the grid first).
+
+    t, u, v    : (lev, y, x) on p_pa (Pa, (lev,), any order); x the last axis, increasing eastward on the grid, y
+                 increasing northward on the grid
+    dx, dy     : grid spacing on the projection plane (m)
+    f          : Coriolis parameter (s^-1), scalar or (y, x)
+    map_factor : scalar or (y, x); 1 = a flat (Cartesian) grid
+    smooth     : the same light 3-point smoothing as ertel_pv in each direction, interior points only.
+    Derivatives are centred (second order) inside the domain and one-sided on its edges."""
+    t = np.asarray(t, float)
+    u = np.asarray(u, float)
+    v = np.asarray(v, float)
+    p_pa = np.asarray(p_pa, float)
+    th = potential_temperature(t, p_pa)
+    m = np.asarray(map_factor, float)
+    ff = np.asarray(f, float)
+
+    def ddX(a):
+        return np.gradient(a, float(dx), axis=-1)
+
+    def ddY(a):
+        return np.gradient(a, float(dy), axis=-2)
+
+    zeta = m**2 * (ddX(v / m) - ddY(u / m))
+    th_p = theta_p(th, p_pa, axis=0)
+    u_p = np.gradient(u, p_pa, axis=0)
+    v_p = np.gradient(v, p_pa, axis=0)
+    pv = -G0 * ((zeta + ff) * th_p - v_p * m * ddX(th) + u_p * m * ddY(th)) * 1e6
+    if smooth:
+        pv[..., 1:-1] = (pv[..., :-2] + pv[..., 1:-1] + pv[..., 2:]) / 3.0
         pv[:, 1:-1] = (pv[:, :-2] + pv[:, 1:-1] + pv[:, 2:]) / 3.0
     return pv, th
 
