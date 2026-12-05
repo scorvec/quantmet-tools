@@ -1,5 +1,6 @@
-"""Forecast verification: CRPS (ensemble, fair and Gaussian), rank histograms and PIT, the Brier score with its
-decomposition and reliability curve, the Diebold-Mariano test of equal skill, and strict pairing of dated series.
+"""Forecast verification: CRPS (ensemble, fair and Gaussian), the ranked probability score, rank histograms and PIT,
+the Brier score with its decomposition and reliability curve, the Diebold-Mariano test of equal skill, block-bootstrap
+skill scores, and strict pairing of dated series.
 
 Numerical notes that matter in practice:
 - THE PLAIN ENSEMBLE CRPS PENALISES SMALL ENSEMBLES. crps_ensemble scores the m-member empirical distribution,
@@ -26,6 +27,9 @@ Numerical notes that matter in practice:
   Without the prewhitening the Bartlett estimate is biased low for persistent differentials and the test still
   over-rejects (8-10 %). quantmet.stats.acf_inflation is the same Bartlett sum but with lag-wise 1/(n-k) means, which
   can go negative in short samples; hence a separate HAC here.
+- A SKILL SCORE IS A RATIO OF MEANS. 1 - mean(score) / mean(ref), not the mean of the per-case ratios (which a
+  near-zero reference error blows up). skill_bootstrap resamples the paired cases in blocks (the same rows for the
+  forecast and the reference) so that serial correlation widens the interval as it should.
 - PAIR BEFORE YOU COMPARE. Two dated series that stop on different days give "the last N days" two different meanings;
   a difference or ratio taken over the window then charges one leg for days the other has not published, always in
   the direction that makes the newer quantity look low. ``paired`` keeps only dates where BOTH legs are finite and
@@ -33,7 +37,8 @@ Numerical notes that matter in practice:
 
 References: Gneiting & Raftery (2007, J. Amer. Stat. Assoc. 102, 359-378); Hersbach (2000, Wea. Forecasting 15,
 559-570); Ferro (2014, Q. J. R. Meteorol. Soc. 140, 1917-1923); Gneiting, Raftery, Westveld & Goldman (2005, Mon.
-Wea. Rev. 133, 1098-1118); Hamill (2001, Mon. Wea. Rev. 129, 550-560); Murphy (1973, J. Appl. Meteor. 12, 595-600);
+Wea. Rev. 133, 1098-1118); Epstein (1969, J. Appl. Meteor. 8, 985-987); Murphy (1971, J. Appl. Meteor. 10,
+155-156); Hamill (2001, Mon. Wea. Rev. 129, 550-560); Murphy (1973, J. Appl. Meteor. 12, 595-600);
 Stephenson, Coelho & Jolliffe (2008, Wea. Forecasting 23, 752-757); Diebold & Mariano (1995, J. Bus. Econ. Stat. 13,
 253-263); Harvey, Leybourne & Newbold (1997, Int. J. Forecasting 13, 281-291); Newey & West (1987, Econometrica 55,
 703-708); Andrews (1991, Econometrica 59, 817-858); Andrews & Monahan (1992, Econometrica 60, 953-966).
@@ -51,6 +56,7 @@ __all__ = [
     "crps_ensemble",
     "crps_fair",
     "crps_gaussian",
+    "rps",
     "ranks",
     "rank_histogram",
     "pit",
@@ -59,6 +65,8 @@ __all__ = [
     "reliability_curve",
     "diebold_mariano",
     "DieboldMariano",
+    "skill_bootstrap",
+    "SkillBootstrap",
     "paired",
     "Paired",
 ]
@@ -156,6 +164,28 @@ def crps_gaussian(mu, sigma, obs):
     z = (y - mu) / s
     c = s * (z * (2 * norm.cdf(z) - 1) + 2 * norm.pdf(z) - 1 / np.sqrt(np.pi))
     return np.where(zero, np.abs(y - mu), c)
+
+
+def rps(probs, obs_category, axis: int = -1):
+    """Ranked probability score of a forecast over K ordered categories (Epstein 1969; Murphy 1971):
+        RPS = sum_{k=1..K} (P_k - O_k)^2,   P_k, O_k the CUMULATIVE forecast and observed probabilities,
+    unnormalised (0 for a perfect forecast, at most K - 1; the last term is always 0). Divide by K - 1 for the
+    normalised form some centres report; a ranked probability SKILL score is unaffected by the choice.
+
+    probs        : (..., K, ...) category probabilities along `axis` (they should sum to 1; not renormalised)
+    obs_category : the observed category index 0..K-1, broadcasting against the other axes; NaN or an index
+                   outside 0..K-1 gives NaN, as does any non-finite probability. Terciles: K = 3 (below, near,
+                   above normal)."""
+    p = np.moveaxis(np.asarray(probs, float), axis, -1)
+    K = p.shape[-1]
+    o = np.asarray(obs_category, float)
+    p, ob = np.broadcast_arrays(p, o[..., None])
+    o = ob[..., 0]
+    valid = np.isfinite(o) & (o >= 0) & (o <= K - 1) & (o == np.floor(np.where(np.isfinite(o), o, 0)))
+    oc = np.where(valid, o, 0).astype(int)
+    O = (np.arange(K) >= oc[..., None]).astype(float)  # cumulative observed: 0 below the category, 1 from it on
+    out = np.sum((np.cumsum(p, -1) - O) ** 2, -1)
+    return np.where(valid & np.isfinite(p).all(-1), out, np.nan)
 
 
 # --------------------------------------------------------------------------
@@ -358,6 +388,60 @@ def diebold_mariano(
     else:
         raise ValueError("alternative is 'two-sided', 'less' or 'greater'")
     return DieboldMariano(float(stat), float(p), dbar, lags, n, float(lrv))
+
+
+# --------------------------------------------------------------------------
+# Skill scores with a block bootstrap
+# --------------------------------------------------------------------------
+@dataclass
+class SkillBootstrap:
+    """skill = 1 - mean(score) / mean(ref); ci, the percentile interval at `level`; p, the two-sided bootstrap p of
+    skill = 0; n cases, block (as used, clipped to n), nboot, and samples (the nboot bootstrap skills)."""
+
+    skill: float
+    ci: tuple
+    p: float
+    n: int
+    block: int
+    nboot: int
+    samples: np.ndarray
+
+
+def skill_bootstrap(score, ref, block: int = 1, nboot: int = 2000, level: float = 0.95, rng=None, circular=True):
+    """Skill score of a forecast against a reference from paired per-case scores (negatively oriented: an error,
+    a CRPS, a Brier score), skill = 1 - mean(score) / mean(ref), with a block-bootstrap interval and p-value.
+
+    score, ref : (n,) the two systems' scores on the SAME cases in time order (align them with `paired` first);
+                 non-finite values raise, because dropping them would break the blocks.
+    block      : bootstrap block length in cases (quantmet.stats.block_bootstrap_indices: clipped to n; 1 = an
+                 ordinary bootstrap); take it about the decorrelation time of the score difference.
+    Both series are resampled with the same indices. ci is the percentile interval of the bootstrap skills at
+    `level`; p = min(1, 2 min(#{s_b <= 0} + 1, #{s_b >= 0} + 1) / (nboot + 1)), the two-sided percentile p of
+    zero skill (the + 1 keeps it above zero with a finite number of resamples)."""
+    from .stats import block_bootstrap_indices
+
+    a = np.asarray(score, float).ravel()
+    b = np.asarray(ref, float).ravel()
+    if a.shape != b.shape:
+        raise ValueError("score and ref must be paired (same length)")
+    if not (np.isfinite(a).all() and np.isfinite(b).all()):
+        raise ValueError("non-finite scores: pair the series first (verify.paired)")
+    n = a.size
+    if n < 2:
+        raise ValueError("need at least 2 paired cases")
+    block = int(min(max(int(block), 1), n))
+    idx = block_bootstrap_indices(n, block, nboot, rng=rng, circular=circular)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        skill = 1.0 - a.mean() / b.mean()
+        sb = 1.0 - a[idx].mean(1) / b[idx].mean(1)
+    sb = sb[np.isfinite(sb)]
+    if not sb.size:
+        return SkillBootstrap(float(skill), (np.nan, np.nan), float("nan"), n, block, int(nboot), sb)
+    q = 100 * (1 - level) / 2
+    lo, hi = np.percentile(sb, [q, 100 - q])
+    m = sb.size
+    p = min(1.0, 2 * min(np.sum(sb <= 0) + 1, np.sum(sb >= 0) + 1) / (m + 1))
+    return SkillBootstrap(float(skill), (float(lo), float(hi)), float(p), n, block, int(nboot), sb)
 
 
 # --------------------------------------------------------------------------

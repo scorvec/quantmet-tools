@@ -286,3 +286,43 @@ def test_paired_pandas_series():
     b = pd.Series([5.0, np.nan], index=pd.date_range("2026-01-02", periods=2))
     r = V.paired(a, b)
     assert r.n == 1 and r.a[0] == 2.0 and r.b[0] == 5.0
+
+
+# --------------------------------------------------------------------------
+# 0.4.6: ranked probability score, block-bootstrap skill
+# --------------------------------------------------------------------------
+def test_rps_cumulative_unnormalised():
+    p = np.array([[0.2, 0.3, 0.5], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    o = np.array([2, 0, 0])
+    # (0.2 - 0)^2 + (0.5 - 0)^2 = 0.29; perfect = 0; the worst tercile miss = K - 1 = 2
+    np.testing.assert_allclose(V.rps(p, o), [0.29, 0.0, 2.0])
+    # two categories: the RPS is the Brier score of the first category
+    q = np.array([[0.3, 0.7], [0.8, 0.2]])
+    np.testing.assert_allclose(V.rps(q, [1, 1]), [(0.3 - 0) ** 2, 0.8**2])
+    assert np.isnan(V.rps(p, np.array([np.nan, 3, -1]))).all()
+    assert np.isnan(V.rps([np.nan, 0.5, 0.5], 1))
+    np.testing.assert_allclose(V.rps(p.T, o, axis=0), V.rps(p, o))
+    assert V.rps(np.full((4, 5, 3), 1 / 3), np.zeros((4, 5))).shape == (4, 5)
+
+
+def test_skill_bootstrap():
+    rng = np.random.default_rng(12)
+    n = 400
+    common = np.repeat(rng.normal(size=n // 10), 10)  # persistent case difficulty
+    ref = np.abs(1.0 + common + 0.3 * rng.normal(size=n))
+    score = 0.8 * ref + 0.05 * np.abs(rng.normal(size=n))
+    r = V.skill_bootstrap(score, ref, block=10, nboot=1000, rng=0)
+    assert r.skill == pytest.approx(1 - score.mean() / ref.mean())
+    assert r.ci[0] < r.skill < r.ci[1] and r.ci[0] > 0 and r.p < 0.01
+    same = V.skill_bootstrap(ref + 0.01 * rng.normal(size=n), ref, block=10, nboot=1000, rng=0)
+    assert same.ci[0] < 0 < same.ci[1] and same.p > 0.05
+    # block larger than the series is clipped
+    assert V.skill_bootstrap(score[:5], ref[:5], block=50, nboot=10, rng=0).block == 5
+    # blocks widen the interval for persistent differences
+    d = np.repeat(rng.normal(size=40), 10)
+    a, b = np.abs(2 + d + 0.1 * rng.normal(size=400)), np.abs(2 + 0.1 * rng.normal(size=400))
+    w1 = np.diff(V.skill_bootstrap(a, b, block=1, nboot=2000, rng=1).ci)[0]
+    w10 = np.diff(V.skill_bootstrap(a, b, block=10, nboot=2000, rng=1).ci)[0]
+    assert w10 > 2 * w1
+    with pytest.raises(ValueError):
+        V.skill_bootstrap([1.0, np.nan], [1.0, 1.0])
