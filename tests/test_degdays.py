@@ -212,6 +212,69 @@ def test_doy366_accepts_times_and_python_dates():
     np.testing.assert_array_equal(D.doy366([dt.date(2023, 3, 1), dt.datetime(2024, 3, 1, 12)]), [60, 60])
 
 
+def test_noleap_doy_and_bases():
+    d = ["2024-02-28", "2024-02-29", "2024-03-01", "2025-02-28", "2025-03-01", "2024-12-31", "2025-12-31", "2025-01-01"]
+    np.testing.assert_array_equal(D.noleap_doy(d), [58, 58, 59, 58, 59, 364, 364, 0])
+    np.testing.assert_array_equal(D.noleap_doy(d, base=1), np.array([58, 58, 59, 58, 59, 364, 364, 0]) + 1)
+    np.testing.assert_array_equal(D.doy366(d, base=1), D.doy366(d) + 1)
+    days = np.arange("1896-01-01", "2105-01-01", dtype="datetime64[D]")
+    s = D.noleap_doy(days)
+    md = np.array([str(x)[5:] for x in days])
+    for k in np.unique(s):  # one calendar day per slot, 28 Feb and 29 Feb sharing 58
+        assert set(md[s == k]) <= ({"02-28", "02-29"} if k == 58 else {md[s == k][0]})
+    assert np.unique(s).size == 365
+    with pytest.raises(ValueError):
+        D.doy366(d, base=2)
+
+
+def test_sel_doy_windows_wrap():
+    days = np.arange("2023-01-01", "2025-01-01", dtype="datetime64[D]")
+    m = D.sel_doy(days, 0, window=2)  # 30 Dec .. 3 Jan in every year
+    assert sorted({str(x)[5:] for x in days[m]}) == ["01-01", "01-02", "01-03", "12-30", "12-31"]
+    m366 = D.sel_doy(days, 59, window=1)  # 28 Feb - 1 Mar: 3 dates in 2024, 2 in 2023
+    assert m366.sum() == 5
+    mnl = D.sel_doy(days, 58, window=1, calendar="noleap")  # 27 Feb - 1 Mar: 4 dates in 2024, 3 in 2023
+    assert mnl.sum() == 7
+    np.testing.assert_array_equal(D.sel_doy(days, 60, window=1, base=1), m366)
+    np.testing.assert_array_equal(D.sel_doy(days, [0, 59]), D.sel_doy(days, 0) | D.sel_doy(days, 59))
+
+
+@pytest.mark.parametrize("calendar", ["366", "noleap", "365.25"])
+def test_fit_harmonics_recovers_a_seasonal_cycle(calendar):
+    days = np.arange("1990-01-01", "2010-01-01", dtype="datetime64[D]")
+    X = D.harmonic_design(days, 2, calendar, trend=True)
+    assert X.shape == (days.size, 6)
+    truth = np.array([10.0, -8.0, 3.0, 1.5, -0.5, 0.2])
+    rng = np.random.default_rng(4)
+    y = np.stack([X @ truth + rng.normal(size=days.size), X @ (2 * truth)], -1)
+    y[rng.random(days.size) < 0.2, 0] = np.nan
+    y[:5, 1] = np.nan
+    fit = D.fit_harmonics(y, days, 2, calendar, trend=True)
+    np.testing.assert_allclose(fit.coef[:, 0], truth, atol=0.05)
+    np.testing.assert_allclose(fit.coef[:, 1], 2 * truth, atol=1e-9)
+    assert fit.n[0] < days.size - 1000 and fit.n[1] == days.size - 5
+    np.testing.assert_allclose(fit.amplitude(1)[1], 2 * np.hypot(-8.0, 3.0))
+    new = np.arange("2024-01-01", "2025-01-01", dtype="datetime64[D]")  # a leap year, outside the fit
+    Xn = D.harmonic_design(new, 2, calendar, trend=True)
+    np.testing.assert_allclose(fit.evaluate(new)[:, 1], Xn @ (2 * truth), atol=1e-8)
+    np.testing.assert_allclose(fit.evaluate(new, include_trend=False)[:, 1], Xn[:, :-1] @ (2 * truth[:-1]), atol=1e-8)
+
+
+def test_harmonic_calendars_and_short_series():
+    d = np.array(["2024-02-28", "2024-02-29", "2024-03-01", "2023-03-01"], dtype="datetime64[D]")
+    X366 = D.harmonic_design(d, 1)
+    np.testing.assert_allclose(X366[2], X366[3])  # 1 March has one phase on the 366 calendar
+    Xnl = D.harmonic_design(d, 1, "noleap")
+    np.testing.assert_allclose(Xnl[0], Xnl[1])  # 29 Feb repeats 28 Feb
+    t = np.array(["2000-01-01T00", "2000-01-01T12"], dtype="datetime64[h]")
+    Xa = D.harmonic_design(t, 1, "365.25")
+    np.testing.assert_allclose(Xa[1, 2], np.sin(np.pi / 365.25))  # sub-daily phase kept
+    fit = D.fit_harmonics(np.array([1.0, 2.0, np.nan, np.nan]), d, 1)
+    assert np.isnan(fit.coef).all()  # 2 values, 3 coefficients
+    with pytest.raises(ValueError):
+        D.harmonic_design(d, 1, "360")
+
+
 def test_local_days_across_29_february():
     t = np.arange("2024-02-28T06", "2024-03-02T06", dtype="datetime64[h]")  # Chicago midnight = 06 UTC
     ld = D.local_days(t, "America/Chicago", step_hours=1.0)

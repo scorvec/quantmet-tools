@@ -1,6 +1,7 @@
 """Degree days: the midpoint and integral conventions, degree hours by time of day, degree days from daily extremes and
 a diurnal shape, expected degree days of a Gaussian temperature, weighted aggregation in the right order, local-day
-assembly from UTC data, a 366-day calendar and a two-hinge balance-point fit.
+assembly from UTC data, day-of-year calendars (366-slot and no-leap) with a harmonic seasonal cycle, and a two-hinge
+balance-point fit.
 
 Every degree-day function returns (hdd, cdd) in the units of its temperatures. The default base is 65 (degF, the
 North American convention); pass base=18 (or 15.5, 18.3...) for degC.
@@ -31,7 +32,12 @@ Numerical notes that matter in practice:
   degree days; take w from a model of the typical day, and treat the reconstruction as an approximation (a day's
   curve cannot be recovered from its two extremes).
 - 366 SLOTS. A day-of-year climatology indexed 0..365 with 29 Feb in its own slot (59) keeps 1 March at 60 in every
-  year; indexing by tm_yday shifts every day after February by one in leap years.
+  year; indexing by tm_yday shifts every day after February by one in leap years. The no-leap calendar (noleap_doy,
+  365 slots, as most climate models write) instead folds 29 Feb onto 28 Feb's slot. Both are 0-based by default;
+  ``base=1`` gives 1-based slots (1 March = 61 on the 366 calendar, 60 on the no-leap one).
+- A HARMONIC SEASONAL CYCLE fills the thin 29 Feb slot and the noise of a day-by-day mean at once: fit_harmonics fits
+  a mean and nh annual harmonics (3-4 resolve the seasonal cycle of temperature) by least squares on any calendar,
+  skipping NaN, and evaluates the cycle on any dates.
 - BALANCE POINTS ARE FITTED, NOT ASSUMED. Energy demand against temperature is a "smile": a heating hinge, a
   dead band, a cooling hinge. fit_balance_points finds both hinges by least squares over a grid (the five-parameter
   change-point model of Kissock, Haberl & Claridge 2003), optionally with extra regressors (day of week, trend).
@@ -60,6 +66,11 @@ __all__ = [
     "LocalDays",
     "day_length_hours",
     "doy366",
+    "noleap_doy",
+    "sel_doy",
+    "harmonic_design",
+    "fit_harmonics",
+    "HarmonicFit",
     "fit_balance_points",
     "BalancePoints",
 ]
@@ -280,16 +291,141 @@ def local_days(times_utc, tz, step_hours=None, complete: bool = True) -> LocalDa
     return LocalDays(days[keep], [i for i, k in zip(idx, keep) if k], n[keep], expected[keep], hours[keep], loc_hour)
 
 
-def doy366(dates) -> np.ndarray:
-    """Day-of-year index 0..365 on a 366-slot calendar: 29 Feb is slot 59 and 1 March is 60 in EVERY year, so a
-    climatology lines up across leap and common years (31 Dec is 365 always). Slot 59 holds only the leap years: fill
-    it from them or from its neighbours, and smooth cyclically over the 366 slots (harmonics in 2 pi slot / 366)."""
+def _doy0(dates):
+    """0-based day of year (0..365) and leap flag of each date."""
     d = np.asarray(dates, dtype="datetime64[D]")
     y = d.astype("datetime64[Y]")
-    doy = (d - y.astype("datetime64[D]")).astype(int)  # 0-based
+    doy = (d - y.astype("datetime64[D]")).astype(int)
     yr = y.astype(int) + 1970
-    leap = (yr % 4 == 0) & ((yr % 100 != 0) | (yr % 400 == 0))
-    return np.where(~leap & (doy >= 59), doy + 1, doy)
+    return doy, (yr % 4 == 0) & ((yr % 100 != 0) | (yr % 400 == 0))
+
+
+def _base(base):
+    if base not in (0, 1):
+        raise ValueError("base is 0 or 1")
+    return base
+
+
+def doy366(dates, base: int = 0) -> np.ndarray:
+    """Day-of-year index 0..365 on a 366-slot calendar: 29 Feb is slot 59 and 1 March is 60 in EVERY year, so a
+    climatology lines up across leap and common years (31 Dec is 365 always). Slot 59 holds only the leap years: fill
+    it from them or from its neighbours, and smooth cyclically over the 366 slots (harmonics in 2 pi slot / 366;
+    fit_harmonics). base=1 gives 1..366 (29 Feb = 60, 1 March = 61); the default is 0-based."""
+    doy, leap = _doy0(dates)
+    return np.where(~leap & (doy >= 59), doy + 1, doy) + _base(base)
+
+
+def noleap_doy(dates, base: int = 0) -> np.ndarray:
+    """Day-of-year index 0..364 on a 365-day (no-leap) calendar: 29 Feb shares 28 Feb's slot (58) and 1 March is 59 in
+    every year (31 Dec is 364). Unlike doy366, which gives 29 Feb a slot of its own, two dates of a leap year map to
+    slot 58. base=1 gives 1..365 (28/29 Feb = 59, 1 March = 60); the default is 0-based."""
+    doy, leap = _doy0(dates)
+    return np.where(leap & (doy >= 59), doy - 1, doy) + _base(base)
+
+
+def sel_doy(dates, doy, window: int = 0, calendar: str = "366", base: int = 0) -> np.ndarray:
+    """Boolean mask of the dates whose day-of-year slot lies within +-window slots of `doy` (one slot or an array of
+    slots), cyclically: a window around 2 Jan reaches back into December. calendar "366" (doy366 slots, period 366) or
+    "noleap" (noleap_doy slots, period 365); `doy` uses the same base as `base`. On the 366 calendar a common year has
+    no slot 59, so a window spanning 29 Feb holds one date fewer in common years."""
+    if calendar == "366":
+        slots, period = doy366(dates, base), 366
+    elif calendar == "noleap":
+        slots, period = noleap_doy(dates, base), 365
+    else:
+        raise ValueError("calendar is '366' or 'noleap'")
+    target = np.atleast_1d(np.asarray(doy, int))
+    dist = np.abs(slots[..., None] - target) % period
+    return (np.minimum(dist, period - dist) <= int(window)).any(-1)
+
+
+_T0 = "2000-01-01"
+
+
+def _days(dates, t0):
+    """Fractional days since t0 (sub-daily times kept)."""
+    d = np.asarray(dates, dtype="datetime64[s]")
+    return (d - np.datetime64(t0, "s")).astype(np.int64) / 86400.0
+
+
+def harmonic_design(dates, nh: int, calendar: str = "366", trend: bool = False, t0=_T0) -> np.ndarray:
+    """Design matrix (n, 1 + 2 nh [+ 1]) for a seasonal cycle: a constant, then cos and sin of 2 pi k s / P for
+    k = 1..nh, then (trend=True) years since t0.
+
+    calendar "366"    : s = doy366 slot (0-based), P = 366 -- 29 Feb has its own phase, 1 March the same in every year
+             "noleap" : s = noleap_doy slot, P = 365 -- 29 Feb repeats 28 Feb's phase
+             "365.25" : s = days since t0 (fractional, so sub-daily times keep their phase), P = 365.25 -- a smooth
+                        astronomical-style year that drifts against the calendar by a quarter day a year
+    The trend column is (days since t0) / 365.25."""
+    nh = int(nh)
+    if nh < 0:
+        raise ValueError("nh must be >= 0")
+    if calendar == "366":
+        s, period = doy366(dates).astype(float), 366.0
+    elif calendar == "noleap":
+        s, period = noleap_doy(dates).astype(float), 365.0
+    elif calendar == "365.25":
+        s, period = _days(dates, t0), 365.25
+    else:
+        raise ValueError("calendar is '366', 'noleap' or '365.25'")
+    s = np.atleast_1d(s)
+    cols = [np.ones(s.size)]
+    for k in range(1, nh + 1):
+        w = 2 * np.pi * k * s / period
+        cols += [np.cos(w), np.sin(w)]
+    if trend:
+        cols.append(np.atleast_1d(_days(dates, t0)) / 365.25)
+    return np.column_stack(cols)
+
+
+@dataclass
+class HarmonicFit:
+    """coef (1 + 2 nh [+ 1], ...): mean, then (cos, sin) per harmonic, then the trend per year; NaN for a series with
+    fewer finite values than coefficients. n (...): the finite values each series was fitted to. evaluate(dates)
+    rebuilds the cycle on any dates; amplitude(k) and the other fields describe the fit."""
+
+    coef: np.ndarray
+    nh: int
+    calendar: str
+    trend: bool
+    t0: str
+    n: np.ndarray
+
+    def evaluate(self, dates, include_trend: bool = True) -> np.ndarray:
+        """Fitted values (len(dates), ...) on any dates; include_trend=False leaves the trend out (the seasonal cycle
+        about the t0 level)."""
+        X = harmonic_design(dates, self.nh, self.calendar, self.trend, self.t0)
+        c = self.coef
+        if self.trend and not include_trend:
+            X, c = X[:, :-1], c[:-1]
+        return np.tensordot(X, c, axes=(1, 0))
+
+    def amplitude(self, k: int = 1) -> np.ndarray:
+        """Amplitude sqrt(a_k^2 + b_k^2) of harmonic k (1 = annual)."""
+        return np.hypot(self.coef[2 * k - 1], self.coef[2 * k])
+
+
+def fit_harmonics(y, dates, nh: int = 3, calendar: str = "366", trend: bool = False, axis: int = 0, t0=_T0):
+    """Least-squares mean + nh harmonics (+ a linear trend) of y along `axis` against the dates (see harmonic_design
+    for the calendars), every other axis an independent series. NaN values are skipped per series (series that share
+    a missing pattern are solved together); a series with fewer finite values than coefficients gets NaN. Returns a
+    HarmonicFit whose evaluate(dates) gives the cycle on any dates, e.g. all 366 slots of a leap year."""
+    X = harmonic_design(dates, nh, calendar, trend, t0)
+    Y = np.moveaxis(np.asarray(y, float), axis, 0)
+    if Y.shape[0] != X.shape[0]:
+        raise ValueError("one date per value along `axis`")
+    shape = Y.shape[1:]
+    Y = Y.reshape(Y.shape[0], -1)
+    ok = np.isfinite(Y)
+    k = X.shape[1]
+    coef = np.full((k, Y.shape[1]), np.nan)
+    pats, inv = np.unique(ok.T, axis=0, return_inverse=True)
+    for g, rows in enumerate(pats):
+        if rows.sum() < k:
+            continue
+        cols = np.flatnonzero(inv.ravel() == g)
+        coef[:, cols] = np.linalg.lstsq(X[rows], Y[np.ix_(rows, cols)], rcond=None)[0]
+    return HarmonicFit(coef.reshape((k, *shape)), int(nh), calendar, bool(trend), str(t0), ok.sum(0).reshape(shape))
 
 
 # --------------------------------------------------------------------------
