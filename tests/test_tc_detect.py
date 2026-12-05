@@ -90,3 +90,38 @@ def test_ties_are_kept(tc):
     p[iy, ix + 1] = p[iy, ix]
     _clat, clon, _ = tc.detect_candidates(p, lat, lon)
     assert sorted(np.round(clon, 2)) == [100.0, 100.5]
+
+
+def test_a_nan_far_away_voids_nothing(tc):
+    """0.4.3-0.4.5 built the summed-area table as a running sum of the raw field, so one NaN poisoned every box with a
+    corner after it in both row and column: a single masked cell at 55N, 5E (row 10 of a north-to-south grid) removed
+    three lows thousands of km away."""
+    p, lat, lon = _field([(20.0, 150.0, 15.0), (-30.0, 300.0, 15.0), (40.0, 20.0, 15.0)])
+    ref = tc.detect_candidates(p, lat, lon, full=True)
+    assert ref["lat"].size == 3
+    q = p.copy()
+    q[np.argmin(np.abs(lat - 55.0)), np.argmin(np.abs(lon - 5.0))] = np.nan
+    got = tc.detect_candidates(q, lat, lon, full=True)
+    np.testing.assert_array_equal(got["lat"], ref["lat"])
+    np.testing.assert_array_equal(got["lon"], ref["lon"])
+    np.testing.assert_allclose(got["depth"], ref["depth"])
+
+
+def test_a_nan_in_the_annulus_voids_that_candidate_only(tc):
+    p, lat, lon = _field([(20.0, 150.0, 15.0), (-30.0, 300.0, 15.0)])
+    iy, ix = np.argmin(np.abs(lat - 20.0)), np.argmin(np.abs(lon - 150.0))
+    q = p.copy()
+    q[iy + 4, ix - 3] = np.nan  # 2 deg south, 1.5 deg west: inside the 2.5 deg outer box, outside the inner box
+    clat, clon, _ = tc.detect_candidates(q, lat, lon)
+    assert list(zip(clat, clon)) == [(-30.0, 300.0)]
+    q = p.copy()
+    q[iy + 1, ix + 1] = np.nan  # inside the inner box: not part of the annulus, the low stays
+    clat, _, _ = tc.detect_candidates(q, lat, lon)
+    assert sorted(clat) == [-30.0, 20.0]
+
+
+def test_the_candidate_cap_warns(tc):
+    p, lat, lon = _field([(20.0, 150.0, 15.0), (-30.0, 300.0, 15.0)])
+    with pytest.warns(RuntimeWarning, match="cap of 1 candidates"):
+        clat, _, _ = tc.detect_candidates(p, lat, lon, max_cands=1)
+    assert clat.size == 1

@@ -7,12 +7,15 @@ candidates) that are at least `depth` hPa deeper than the mean pressure on a
 surrounding annulus, square in degrees and centred on the candidate,
 using a summed-area table so the ring test is O(1) per gridpoint regardless
 of ring radius. Longitude-wrapped ghost columns handle the date line. A
-non-finite pressure is never a candidate, and a NaN anywhere in a candidate's
-annulus voids it (before 0.4.3 both passed, and one masked cell flooded the
-candidate list). ~10x
-the throughput of the chained scipy filters it replaces; it tracked the
-101-member ECMWF ensemble to day 15 in seconds for the site's former TC
-tracker.
+non-finite pressure is never a candidate, and a non-finite cell in a
+candidate's annulus voids that candidate only (before 0.4.3 both passed, and
+one masked cell flooded the candidate list; from 0.4.3 to 0.4.5 the table was
+a running sum of the raw field, so one NaN also voided candidates far from
+it, from every ring box with a corner after the NaN in both row and
+column). The table sums the finite pressures and a second one counts the non-finite
+cells. ~10x the throughput of the chained scipy filters it replaces; it
+tracked the 101-member ECMWF ensemble to day 15 in seconds for the site's
+former TC tracker.
 
 Build notes: the shared library is compiled with `cc` into a per-user cache
 directory ($QUANTMET_CACHE_DIR, else $XDG_CACHE_HOME/quantmet, else
@@ -32,6 +35,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +122,9 @@ def detect_candidates(
     p_max    : only centres below this pressure (hPa)
     wind     : optional (lat, lon) wind speed; the maximum within wind_deg of
                each centre is reported when full=True
+    max_cands: the most candidates returned; the scan stops there (rows in
+               order from the first latitude) and a RuntimeWarning says the
+               list may be truncated
     Returns (lat, lon, mslp) arrays, or with full=True a dict adding
     depth (hPa below the ring mean) and wind_max."""
     lib = _lib()
@@ -168,7 +175,14 @@ def detect_candidates(
         max_cands,
     )
     if n < 0:
-        raise MemoryError("tc_detect kernel could not allocate its summed-area table")
+        raise MemoryError("tc_detect kernel could not allocate its summed-area tables")
+    if n >= max_cands:
+        warnings.warn(
+            f"tc_detect returned the cap of {max_cands} candidates: the list may be truncated "
+            "(raise max_cands, or check the field for a flat or masked region)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     iy, ix = oy[:n], ox[:n]
     if full:
         return {
