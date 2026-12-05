@@ -147,17 +147,19 @@ def dd_from_extremes(tmax, tmin, shape, base: float = BASE):
 def expected_dd(mu, sigma, base: float = BASE):
     """Expected degree days of a Gaussian temperature N(mu, sigma^2) (Thom 1954):
         E[max(b - T, 0)] = (b - mu) Phi(z) + sigma phi(z),   E[max(T - b, 0)] = (mu - b) Phi(-z) + sigma phi(z),
-    z = (b - mu)/sigma; sigma = 0 gives the degree days of mu. Returns (hdd, cdd)."""
+    z = (b - mu)/sigma; sigma = 0 gives the degree days of mu, and a NaN mu or sigma gives NaN (before 0.4.6 a NaN
+    sigma took the sigma = 0 branch). Returns (hdd, cdd)."""
     from scipy.stats import norm
 
     mu, sigma = np.broadcast_arrays(_as(mu), _as(sigma))
     if (sigma < 0).any():
         raise ValueError("sigma must be non-negative")
-    s = np.where(sigma > 0, sigma, 1.0)
+    zero = sigma == 0
+    s = np.where(zero, 1.0, sigma)
     z = (base - mu) / s
     h = (base - mu) * norm.cdf(z) + s * norm.pdf(z)
     c = (mu - base) * norm.cdf(-z) + s * norm.pdf(z)
-    return (np.where(sigma > 0, h, np.maximum(base - mu, 0.0)), np.where(sigma > 0, c, np.maximum(mu - base, 0.0)))
+    return (np.where(zero, np.maximum(base - mu, 0.0), h), np.where(zero, np.maximum(mu - base, 0.0), c))
 
 
 def weighted_dd(temps, weights, base: float = BASE, axis: int = -1, min_coverage: float = 1.0):

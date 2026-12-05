@@ -144,16 +144,18 @@ def crps_fair(ens, obs, axis: int = -1, weights=None, groups=None):
 
 def crps_gaussian(mu, sigma, obs):
     """Closed-form CRPS of N(mu, sigma^2) (Gneiting et al. 2005, the EMOS objective):
-    sigma [z (2 Phi(z) - 1) + 2 phi(z) - 1/sqrt(pi)],  z = (y - mu)/sigma;  |y - mu| at sigma = 0."""
+    sigma [z (2 Phi(z) - 1) + 2 phi(z) - 1/sqrt(pi)],  z = (y - mu)/sigma;  |y - mu| at sigma = 0.
+    NaN in any input gives NaN (before 0.4.6 a NaN sigma took the sigma = 0 branch and scored |y - mu|)."""
     from scipy.stats import norm
 
     mu, sigma, y = np.broadcast_arrays(np.asarray(mu, float), np.asarray(sigma, float), np.asarray(obs, float))
     if (sigma < 0).any():
         raise ValueError("sigma must be non-negative")
-    s = np.where(sigma > 0, sigma, 1.0)
+    zero = sigma == 0
+    s = np.where(zero, 1.0, sigma)
     z = (y - mu) / s
     c = s * (z * (2 * norm.cdf(z) - 1) + 2 * norm.pdf(z) - 1 / np.sqrt(np.pi))
-    return np.where(sigma > 0, c, np.abs(y - mu))
+    return np.where(zero, np.abs(y - mu), c)
 
 
 # --------------------------------------------------------------------------

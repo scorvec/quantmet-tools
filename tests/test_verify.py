@@ -32,6 +32,13 @@ def test_crps_gaussian_against_the_integral():
     assert V.crps_gaussian(np.zeros((2, 3)), 1.0, 0.0).shape == (2, 3)
 
 
+def test_crps_gaussian_nan_sigma_is_nan_not_a_point_forecast():
+    """Before 0.4.6 a NaN sigma failed the sigma > 0 test and scored |y - mu|, as if the forecast were certain."""
+    out = V.crps_gaussian(np.zeros(3), np.array([np.nan, 0.0, 1.0]), 2.0)
+    assert np.isnan(out[0]) and out[1] == 2.0 and out[2] == pytest.approx(V.crps_gaussian(0.0, 1.0, 2.0))
+    assert np.isnan(V.crps_gaussian(np.nan, 1.0, 0.0)) and np.isnan(V.crps_gaussian(0.0, 1.0, np.nan))
+
+
 def test_crps_ensemble_of_quantiles_converges_to_gaussian():
     from scipy.stats import norm
 

@@ -96,6 +96,13 @@ def test_expected_dd_gaussian_vs_monte_carlo():
     )
 
 
+def test_expected_dd_nan_sigma_is_nan():
+    """Before 0.4.6 a NaN sigma took the sigma = 0 branch: the degree days of mu, as if the temperature were known."""
+    h, c = D.expected_dd(np.array([60.0, 60.0, np.nan]), np.array([np.nan, 0.0, 2.0]))
+    assert np.isnan(h[0]) and np.isnan(c[0]) and np.isnan(h[2]) and np.isnan(c[2])
+    assert (h[1], c[1]) == (5.0, 0.0)
+
+
 def test_kink_first_beats_weight_first():
     rng = np.random.default_rng(1)
     t = rng.normal(64.0, 8.0, size=(500, 30))  # 500 days x 30 locations
