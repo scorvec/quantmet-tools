@@ -300,6 +300,22 @@ def test_column_integral_zero_to_ps():
     np.testing.assert_allclose(T.column_enthalpy(t, P, ps), CPD * (250.0 - T0) * ps / G)
 
 
+def test_column_integrals_nan_ps_is_nan():
+    """Before 0.4.6 a NaN surface pressure clipped every layer to zero weight and the column read 0."""
+    q = np.broadcast_to(np.array([16, 12, 9, 5, 2, 0.4, 0.1, 0.01])[:, None] * 1e-3, (P.size, 2)).copy()
+    ps = np.array([101000.0, np.nan])
+    t = np.full_like(q, 250.0)
+    for out in (
+        T.column_integral(q, P, ps),
+        T.precipitable_water(q, P, ps),
+        T.column_water(P, ps, q=q, ql=q)["total"],
+        T.column_moist_static_energy(t, np.zeros_like(q), q, P, ps),
+        T.column_enthalpy(t, P, ps, q=q),
+    ):
+        assert np.isfinite(out[0]) and out[0] != 0 and np.isnan(out[1])
+    assert np.isnan(T.precipitable_water(q[:, 1], P, np.nan))
+
+
 def test_thickness_hypsometric():
     np.testing.assert_allclose(T.thickness(np.full(P.size, 250.0), P, 1e5, 5e4), RD * 250.0 / G * np.log(2))
     # constant lapse rate: T = T0 - L z, p = p0 (T/T0)^(g/(Rd L)) -> z(p) analytic

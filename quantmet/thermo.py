@@ -686,14 +686,16 @@ def column_integral(x, p, ps=None, axis: int = 0, top: float = 0.0):
     p  : level pressures (Pa), 1-D (pressure levels) or x's shape (model levels; any order along the axis)
     ps : surface pressure (Pa), x's shape without the level axis; None = the lowest level is the surface.
     Edges are midway between levels, the top edge at `top` (Pa), the bottom at ps; levels below ground get zero weight
-    and whatever they hold (extrapolated values, NaN) is ignored. NaN above ground propagates."""
+    and whatever they hold (extrapolated values, NaN) is ignored. NaN above ground propagates, and a NaN ps gives NaN
+    (before 0.4.6 it gave 0: every layer lost its weight). The column functions below all go through this one."""
     x0 = np.moveaxis(_as(x), axis, 0)
     pp = _as(p)
     if pp.ndim > 1:
         pp = np.moveaxis(pp, axis, 0)
     dp = np.broadcast_to(_layer_dp(pp, ps, top, x0.shape), x0.shape)
     with np.errstate(invalid="ignore"):
-        return np.where(dp > 0, x0 * dp, 0.0).sum(0) / G
+        out = np.where(dp > 0, x0 * dp, 0.0).sum(0) / G
+    return out if ps is None else np.where(np.isnan(_as(ps)), np.nan, out)
 
 
 def precipitable_water(q, p, ps=None, axis: int = 0, top: float = 0.0):
