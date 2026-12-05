@@ -101,10 +101,13 @@ def _band(wave):
 
 
 def _taper(a: np.ndarray, frac: float = 0.05) -> np.ndarray:
-    """Split-cosine-bell taper over the first/last `frac` of the time axis (axis 0)."""
+    """Split-cosine-bell taper over the first/last int(frac * nt) samples of the time axis (axis 0); none when that is
+    0 (before 0.4.6 at least one sample was tapered, so taper=0 still halved the first and last rows)."""
     nt = a.shape[0]
+    m = int(frac * nt)
+    if m == 0:
+        return a
     w = np.ones(nt)
-    m = max(1, int(frac * nt))
     ramp = 0.5 * (1 - np.cos(np.pi * (np.arange(m) + 1) / (m + 1)))
     w[:m] = ramp
     w[-m:] = ramp[::-1]
@@ -170,7 +173,9 @@ def wk_filter(
     pad_end : soft landing -- extend the record by a `ramp`-sample slide from
               the last row to zero, then zeros to pad_end samples; the
               padding is dropped after filtering. 0 = off (the 0.1 behaviour).
-    taper   : split-cosine-bell fraction at each end of the (padded) record.
+    taper   : split-cosine-bell fraction at each end of the (padded) record;
+              int(taper * length) samples at each end, so 0 (or a record
+              shorter than 1 / taper) leaves the record untapered.
     Returns a real array of anom's shape."""
     x = np.asarray(anom, float)
     if x.ndim < 2:

@@ -71,6 +71,20 @@ def test_soft_landing_keeps_the_last_days():
     assert np.std(soft[tail]) > 0.6 * np.std(x[tail])
 
 
+def test_zero_taper_leaves_the_record_alone():
+    """Before 0.4.6 the taper always covered at least one sample, so taper=0 halved the first and last rows."""
+    from quantmet.wk_filter import _taper
+
+    x = np.random.default_rng(2).normal(size=(40, 3))
+    np.testing.assert_array_equal(_taper(x, 0.0), x)
+    np.testing.assert_array_equal(_taper(x, 0.02), x)  # int(0.02 * 40) = 0 samples
+    y = _taper(x, 0.05)  # 2 samples at each end
+    np.testing.assert_array_equal(y[2:-2], x[2:-2])
+    assert (np.abs(y[:2]) < np.abs(x[:2])).all() and (np.abs(y[-2:]) < np.abs(x[-2:])).all()
+    a = _wave(4, 8.0, nt=256)
+    np.testing.assert_allclose(wk_filter(a, "Kelvin", taper=0.0)[[0, -1]], a[[0, -1]], atol=1e-9)
+
+
 def test_er_bounds_for_any_wavenumber_and_bad_input():
     band = dict(k=(-25, -11), p=(9.7, 48), h=(8, 90), n=1)
     assert wave_mask(512, 144, band).any()
