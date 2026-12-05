@@ -42,6 +42,9 @@ def test_cold_core_reads_negative():
 def test_et_times():
     s = dict(h=[0, 12, 24, 36, 48], B=[0, 5, 12, 20, 30], VTL=[50, 40, 10, -5, -20])
     assert et_times(s) == (24, 36)
+    # a cold core that never turned asymmetric has no onset, hence no completion (0.4.5 reported completion at 36 h)
+    s = dict(h=[0, 12, 24, 36, 48], B=[0, 5, 8, 6, 4], VTL=[50, 40, 10, -5, -20])
+    assert et_times(s) == (None, None)
 
 
 def test_outflow_index_and_advection_sign():

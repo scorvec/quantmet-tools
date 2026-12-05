@@ -314,7 +314,11 @@ def phase_series(z_steps, levs, lat, lon, track: dict, steps, smooth_h: float = 
 
 
 def et_times(series: dict, b_onset: float = 10.0):
-    """Evans & Hart (2003): onset = first B > b_onset; completion = first -VT_L < 0 at or after onset."""
+    """Evans & Hart (2003): onset = first B > b_onset; completion = first -VT_L < 0 at or after onset. Returns
+    (onset, completion) in the series' hours, None where not reached; no onset means no completion (before 0.4.6 a
+    cold core without an asymmetric phase was reported as completed)."""
     onset = next((h for h, b in zip(series["h"], series["B"]) if b > b_onset), None)
-    comp = next((h for h, v in zip(series["h"], series["VTL"]) if v < 0 and (onset is None or h >= onset)), None)
+    if onset is None:
+        return None, None
+    comp = next((h for h, v in zip(series["h"], series["VTL"]) if v < 0 and h >= onset), None)
     return onset, comp
