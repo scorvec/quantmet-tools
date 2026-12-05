@@ -25,6 +25,16 @@ def test_no_westerlies_is_undefined():
     assert f == 1 and np.isnan(z)
 
 
+def test_missing_data_has_its_own_flag():
+    """Before 0.4.6 a profile with NaN shared flag 1 with "no westerlies"; it is flag 3 (MISSING) now."""
+    from quantmet.qbo import MISSING, NO_WESTERLIES
+
+    u = np.stack([_profile(), _profile(), -5.0 * np.ones_like(LAT)])
+    u[1, 60] = np.nan
+    z, f = zero_line(u, LAT, "nh")
+    assert list(f) == [0, MISSING, NO_WESTERLIES] and np.isnan(z[1:]).all() and np.isfinite(z[0])
+
+
 def test_finds_the_easterly_edge():
     z, f = zero_line(_profile(), LAT, "nh")
     assert f == 0 and -3.5 < z < 0.0

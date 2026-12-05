@@ -21,6 +21,9 @@ any vortex relation):
      at least `umin` (1 m/s).
   4. No qualifying crossing before `bound` degrees in the other hemisphere:
      censored at -bound, flag 2.
+A profile with a non-finite value within reach (after smoothing, from
+-bound to the pole of the winter hemisphere) is missing data: NaN, flag 3
+(before 0.4.6 it shared flag 1 with "no westerlies").
 
 Numerical notes that matter in practice:
 - THE DIP RULE. A zero crossing is only a critical line if the easterlies
@@ -48,8 +51,9 @@ from __future__ import annotations
 import numpy as np
 
 SIGMA, UMIN, START, BOUND = 2.0, 1.0, (25.0, 45.0), 45.0
+FOUND, NO_WESTERLIES, CENSORED, MISSING = 0, 1, 2, 3  # zero_line flags
 
-__all__ = ["zero_line", "SIGMA", "UMIN", "START", "BOUND"]
+__all__ = ["zero_line", "SIGMA", "UMIN", "START", "BOUND", "FOUND", "NO_WESTERLIES", "CENSORED", "MISSING"]
 
 
 def zero_line(u, lat, hemi: str = "nh", sigma: float = SIGMA, umin: float = UMIN, start=START, bound: float = BOUND):
@@ -59,8 +63,11 @@ def zero_line(u, lat, hemi: str = "nh", sigma: float = SIGMA, umin: float = UMIN
             spaced (degrees).
     hemi  : "nh" or "sh", the winter hemisphere whose westerlies bound it.
     Returns (index, flag), both with u's leading shape: index in degrees
-    (positive north; NaN where flag == 1, -bound / +bound where censored),
-    flag 0 = found, 1 = undefined (no westerlies to bound), 2 = censored."""
+    (positive north; NaN where flag is 1 or 3, -bound / +bound where
+    censored), flag 0 = found (FOUND), 1 = undefined: no westerlies to bound
+    (NO_WESTERLIES), 2 = censored (CENSORED), 3 = missing data, a non-finite
+    value in the smoothed profile within reach (MISSING; flag 1 before
+    0.4.6)."""
     from scipy.ndimage import gaussian_filter1d
 
     if hemi not in ("nh", "sh"):
@@ -85,11 +92,11 @@ def zero_line(u, lat, hemi: str = "nh", sigma: float = SIGMA, umin: float = UMIN
     for k in range(U.shape[0]):
         row = U[k]
         if not np.isfinite(row).all():
-            fl[k] = 1
+            fl[k] = MISSING
             continue
         j = st[np.argmax(row[st])]
         if row[j] <= 0:
-            fl[k] = 1
+            fl[k] = NO_WESTERLIES
             continue
         found = False
         while j > 0:
@@ -107,6 +114,6 @@ def zero_line(u, lat, hemi: str = "nh", sigma: float = SIGMA, umin: float = UMIN
                 continue
             j -= 1
         if not found:
-            z[k], fl[k] = -bound, 2
+            z[k], fl[k] = -bound, CENSORED
     z = z.reshape(shp)
     return (-z if hemi == "sh" else z), fl.reshape(shp)
