@@ -1,7 +1,9 @@
 """Significance tools for geophysical time series and composites: false
 discovery rate, regression with AR(1) errors, the variance inflation of a
-mean of autocorrelated values, event-block bootstrap composites, and
-permutation / bootstrap tests for correlations and classifiers.
+mean of autocorrelated values and the effective sample size of AR(1)
+series, event (cluster) bootstrap composites, block-bootstrap resampling,
+the sign test, Welch-Satterthwaite tests, and permutation / bootstrap tests
+for correlations and classifiers.
 
 Numerical notes that matter in practice:
 - FALSE DISCOVERY RATE, NOT PER-POINT 5 %. A map or section of p-values
@@ -40,6 +42,24 @@ Numerical notes that matter in practice:
   residuals of x and correlating them with those of y (Kennedy 1995)
   ignores that the permuted residuals are no longer orthogonal to Z and is
   anti-conservative in small samples with correlated covariates.
+- BLOCKS FOR SERIAL CORRELATION (block_bootstrap_indices). A bootstrap of
+  single days from a persistent series understates the spread of a mean;
+  resampling blocks of consecutive rows (moving blocks, Kuensch 1989, or
+  circular blocks, Politis & Romano 1992) keeps the correlation within a
+  block. The block should span the decorrelation time.
+- EFFECTIVE SAMPLE SIZE DEPENDS ON THE STATISTIC (ar1_neff). For AR(1)
+  series a correlation of two series behaves as if it had n (1 - r_x r_y) /
+  (1 + r_x r_y) independent values (Bretherton et al. 1999, eq. 31), a
+  variance n (1 - r^2) / (1 + r^2) (eq. 30), but a MEAN only n (1 - r) /
+  (1 + r): at r = 0.7 that is 0.18 n against 0.34 n, so the correlation
+  form overstates the significance of a mean almost twofold. The lag-1
+  autocorrelations are clipped (default 0 to 0.9): a negative sample r_1
+  would inflate n_eff above n, and r_1 near 1 makes it collapse on
+  sampling noise.
+- THE SIGN TEST NEEDS A ZERO RULE. Ensemble members that agree exactly
+  with the reference (precipitation zeros) are neither for nor against;
+  sign_test drops them by default, or splits them evenly ("half"), or
+  counts them against ("negative", conservative for a one-sided reading).
 
 Consolidated from the significance code of the stratosphere, MJO and
 age-of-air products on https://scorvec.com/stratosphere.html and
@@ -58,12 +78,20 @@ import numpy as np
 __all__ = [
     "fdr_adjust",
     "benjamini_hochberg",
+    "bh_cut",
     "prais_winsten",
     "PraisWinsten",
     "segment_starts",
     "acf_inflation",
     "label_events",
     "event_bootstrap",
+    "block_bootstrap_indices",
+    "ar1_neff",
+    "ttest_neff",
+    "sign_test",
+    "SignTest",
+    "sign_test_k",
+    "welch_satterthwaite",
     "pearson",
     "residualize",
     "partial_corr_test",
@@ -95,20 +123,30 @@ def fdr_adjust(p) -> np.ndarray:
     return out
 
 
-def benjamini_hochberg(p, alpha: float = 0.10) -> np.ndarray:
-    """Boolean mask (p's shape) of discoveries at false discovery rate alpha:
-    every finite p at or below the largest p_(i) with p_(i) <= alpha i / n."""
+def bh_cut(p, alpha: float = 0.10) -> float:
+    """Benjamini-Hochberg threshold: the largest finite p_(i) with
+    p_(i) <= alpha i / n (n = the number of finite p; NaN excluded), NaN when
+    none passes. benjamini_hochberg(p, alpha) is exactly `p <= bh_cut(p,
+    alpha)` (a NaN cut makes every comparison False); the cut is the value
+    to draw as a contour or print with a map."""
     p = np.asarray(p, float)
-    ok = np.isfinite(p)
-    out = np.zeros(p.shape, bool)
-    s = np.sort(p[ok])
+    s = np.sort(p[np.isfinite(p)])
     n = s.size
     if n == 0:
-        return out
+        return float("nan")
     below = s <= alpha * np.arange(1, n + 1) / n
-    if below.any():
-        out = ok & (p <= s[np.flatnonzero(below).max()])
-    return out
+    return float(s[np.flatnonzero(below).max()]) if below.any() else float("nan")
+
+
+def benjamini_hochberg(p, alpha: float = 0.10) -> np.ndarray:
+    """Boolean mask (p's shape) of discoveries at false discovery rate alpha:
+    every finite p at or below the largest p_(i) with p_(i) <= alpha i / n
+    (that p_(i) is bh_cut)."""
+    p = np.asarray(p, float)
+    cut = bh_cut(p, alpha)
+    if np.isnan(cut):
+        return np.zeros(p.shape, bool)
+    return np.isfinite(p) & (p <= cut)
 
 
 # --------------------------------------------------------------------------
@@ -277,6 +315,209 @@ def event_bootstrap(X, events, nboot: int = 1000, rng=None, return_samples: bool
     return out + ((bm.reshape((nboot, *shape)),) if return_samples else ())
 
 
+def block_bootstrap_indices(n: int, block: int, nboot: int, rng=None, circular: bool = True) -> np.ndarray:
+    """Row indices for a block bootstrap of a series of length n: (nboot, n) ints, each row ceil(n / block) blocks
+    of `block` consecutive indices with uniformly drawn starts, concatenated and cut to n.
+
+    circular : True (Politis & Romano 1992) wraps blocks past the end around to the start, so every row is drawn
+               equally often; False (moving blocks, Kuensch 1989) draws starts from 0..n - block only, which
+               under-samples the first and last block - 1 rows.
+    block is clipped to 1..n (a block longer than the series is the series itself: with circular=False every
+    resample is then the original order; with circular=True a rotation of it). Apply the SAME indices to every
+    series that must stay paired (a forecast and its reference)."""
+    n = int(n)
+    if n < 1:
+        raise ValueError("n must be at least 1")
+    block = int(min(max(int(block), 1), n))
+    rng = np.random.default_rng(rng)
+    nb = -(-n // block)
+    hi = n if circular else n - block + 1
+    starts = rng.integers(0, hi, size=(int(nboot), nb))
+    idx = (starts[..., None] + np.arange(block)).reshape(int(nboot), nb * block)[:, :n]
+    return idx % n if circular else idx
+
+
+# --------------------------------------------------------------------------
+# Effective sample size, t-tests, the sign test
+# --------------------------------------------------------------------------
+def _lag1(x):
+    """Lag-1 autocorrelation about the mean of the finite values: the mean product over the pairs of consecutive
+    finite values divided by the mean square (as acf_inflation), so gaps do not bias it toward zero."""
+    x = np.asarray(x, float)
+    ok = np.isfinite(x)
+    pair = ok[1:] & ok[:-1]
+    if ok.sum() < 3 or not pair.any():
+        return float("nan")
+    a = x - x[ok].mean()
+    den = np.mean(a[ok] ** 2)
+    return float(np.mean(a[1:][pair] * a[:-1][pair]) / den) if den > 0 else float("nan")
+
+
+def ar1_neff(x, y=None, clip=(0.0, 0.9), kind: str = "bretherton") -> float:
+    """Effective sample size of AR(1) series, r_x and r_y their lag-1 autocorrelations.
+
+    kind "bretherton" (default; Bretherton et al. 1999): n (1 - r_x r_y) / (1 + r_x r_y), their eq. 31, for a
+         covariance or correlation of x with y; with y None, r_y = r_x, which is their eq. 30, n (1 - r^2) / (1 + r^2),
+         for the variance of x.
+    kind "mean": n (1 - r) / (1 + r) for the MEAN of x (y must be None): the AR(1) limit of the variance inflation of
+         a mean (acf_inflation), much smaller than eq. 30 for persistent data (r = 0.7: 0.18 n against 0.34 n).
+    n counts the rows where every series given is finite; a NaN row also breaks the lag-1 pairs around it. clip
+    bounds each r (None = open): the default (0, 0.9) never lets n_eff exceed n and keeps a near-unit r from
+    collapsing it on sampling noise. NaN when fewer than 3 rows remain."""
+    if kind not in ("bretherton", "mean"):
+        raise ValueError("kind is 'bretherton' or 'mean'")
+    if kind == "mean" and y is not None:
+        raise ValueError("kind='mean' takes one series")
+    x = np.asarray(x, float).ravel()
+    if y is None:
+        ok = np.isfinite(x)
+        rx = ry = _lag1(x)
+    else:
+        y = np.asarray(y, float).ravel()
+        if y.shape != x.shape:
+            raise ValueError("x and y must have the same length")
+        ok = np.isfinite(x) & np.isfinite(y)
+        rx, ry = _lag1(np.where(ok, x, np.nan)), _lag1(np.where(ok, y, np.nan))
+    if not np.isfinite(rx * ry):
+        return float("nan")
+    lo, hi = clip if clip is not None else (None, None)
+    if lo is not None or hi is not None:
+        rx, ry = (float(np.clip(r, lo, hi)) for r in (rx, ry))
+    rr = rx if kind == "mean" else rx * ry
+    return float(ok.sum() * (1 - rr) / (1 + rr))
+
+
+def ttest_neff(x, y=None, mu: float = 0.0, df="neff-1", clip=(0.0, 0.9)) -> dict:
+    """t-test of a mean with the effective sample size of AR(1) data in place of n.
+
+    x only : H0 mean(x) = mu; t = (mean - mu) / (s / sqrt(n_eff)), n_eff = ar1_neff(x, clip=clip, kind="mean"),
+             s the sample standard deviation of the finite values.
+    x, y   : two independent series, H0 mean(x) - mean(y) = mu, each with its own n_eff, combined by
+             welch_satterthwaite (its df from the n_eff).
+    df     : "neff-1" (default) the t distribution on n_eff - 1 degrees of freedom (Welch-Satterthwaite on n_eff for
+             two series); "n-1" keeps the nominal n - 1 (n_i - 1) and uses n_eff only in the standard error, which is
+             anti-conservative for persistent data; or a number.
+    Returns {"t", "df", "p" (two-sided), "diff" (the tested mean or difference before mu), "neff" (one value, or a
+    pair)}; p is NaN when the degrees of freedom are not positive and finite."""
+    from scipy import stats
+
+    def one(a):
+        a = np.asarray(a, float).ravel()
+        a = a[np.isfinite(a)]
+        ne = ar1_neff(a, clip=clip, kind="mean")
+        return a.mean() if a.size else np.nan, a.var(ddof=1) if a.size > 1 else np.nan, ne, a.size
+
+    if isinstance(df, str) and df not in ("neff-1", "n-1"):
+        raise ValueError("df is 'neff-1', 'n-1' or a number")
+    mx, vx, nex, nx = one(x)
+    if y is None:
+        d = mx - mu
+        se = np.sqrt(vx / nex) if nex > 0 else np.nan
+        with np.errstate(invalid="ignore", divide="ignore"):
+            t = d / se
+        dof = nex - 1 if df == "neff-1" else nx - 1 if df == "n-1" else float(df)
+        ok = np.isfinite(dof) and dof > 0 and np.isfinite(t)
+        p = float(2 * stats.t.sf(abs(t), dof)) if ok else float("nan")
+        return {"t": float(t), "df": float(dof), "p": p, "diff": float(mx), "neff": float(nex)}
+    my, vy, ney, ny = one(y)
+    if df == "neff-1":
+        t, dof, p = welch_satterthwaite(mx - my - mu, (vx, vy), (nex, ney))
+    else:
+        t, _, _ = welch_satterthwaite(mx - my - mu, (vx, vy), (nex, ney))
+        if df == "n-1":
+            _, dof, _ = welch_satterthwaite(mx - my - mu, (vx, vy), (nx, ny))
+        else:
+            dof = float(df)
+        ok = np.isfinite(dof) and dof > 0 and np.isfinite(t)
+        p = float(2 * stats.t.sf(abs(t), dof)) if ok else float("nan")
+    return {"t": float(t), "df": float(dof), "p": float(p), "diff": float(mx - my), "neff": (float(nex), float(ney))}
+
+
+def welch_satterthwaite(diff, var_terms, n_terms):
+    """Welch t-test of a difference built from independent terms with their own variances and sample sizes:
+        se^2 = sum_i v_i / n_i,   t = diff / se,
+        df = (sum_i v_i / n_i)^2 / sum_i (v_i / n_i)^2 / (n_i - 1)      (Welch 1947, Satterthwaite 1946)
+    diff, each v_i and n_i broadcast (arrays give elementwise tests); n_i may be effective sample sizes. Returns
+    (t, df, p), p two-sided from Student-t(df). Where df is not finite and positive (every v_i = 0, an n_i <= 1)
+    df and p are NaN: the test is undefined there, not "not significant" (p = 1)."""
+    from scipy import stats
+
+    v = [np.asarray(a, float) for a in var_terms]
+    n = [np.asarray(a, float) for a in n_terms]
+    if len(v) != len(n) or not v:
+        raise ValueError("one sample size per variance term")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        w = [vi / ni for vi, ni in zip(v, n)]
+        se2 = sum(w)
+        t = np.asarray(diff, float) / np.sqrt(se2)
+        df = se2**2 / sum(wi**2 / (ni - 1) for wi, ni in zip(w, n))
+        bad = ~(np.isfinite(df) & (df > 0)) | np.isnan(t)
+        df = np.where(bad, np.nan, df)
+        p = np.where(bad, np.nan, 2 * stats.t.sf(np.abs(t), np.where(bad, 1.0, df)))
+    if np.ndim(t) == 0 and np.ndim(df) == 0:
+        return float(t), float(df), float(p)
+    return t, df, p
+
+
+@dataclass
+class SignTest:
+    """p (two-sided binomial p-value), k (the positive count, after the zero rule), n (the count tested)."""
+
+    p: np.ndarray
+    k: np.ndarray
+    n: np.ndarray
+
+
+def _binom_two_sided(k, n):
+    from scipy.stats import binom
+
+    k = np.asarray(k, float)
+    n = np.asarray(n, float)
+    with np.errstate(invalid="ignore"):
+        p = 2 * np.minimum(binom.cdf(k, n, 0.5), binom.sf(k - 1, n, 0.5))
+    return np.where(n > 0, np.minimum(p, 1.0), np.nan)
+
+
+def sign_test(x, axis: int = 0, zeros: str = "drop") -> SignTest:
+    """Two-sided sign test of a zero median along `axis` (e.g. members' anomalies, or paired differences): the
+    number of positive values against Binomial(n, 1/2). NaN values are left out.
+
+    zeros : "drop" (default) leaves exact zeros out of n; "half" splits them evenly between the two signs (an odd one
+            out is dropped, keeping k an integer); "negative" counts them as negative, never helping the positive
+            side.
+    Returns SignTest(p, k, n) with the other axes' shape; p = min(1, 2 min(P(K <= k), P(K >= k))), NaN where n = 0.
+    sign_test_k gives the agreement count a given n needs."""
+    if zeros not in ("drop", "half", "negative"):
+        raise ValueError("zeros is 'drop', 'half' or 'negative'")
+    a = np.moveaxis(np.asarray(x, float), axis, -1)
+    fin = np.isfinite(a)
+    pos = ((a > 0) & fin).sum(-1)
+    neg = ((a < 0) & fin).sum(-1)
+    zer = ((a == 0) & fin).sum(-1)
+    if zeros == "drop":
+        k, n = pos, pos + neg
+    elif zeros == "half":
+        k, n = pos + zer // 2, pos + neg + 2 * (zer // 2)
+    else:
+        k, n = pos, pos + neg + zer
+    return SignTest(_binom_two_sided(k, n), k, n)
+
+
+def sign_test_k(n, alpha: float = 0.05):
+    """The smallest count k (> n/2) of one sign out of n that the two-sided sign test calls significant at alpha:
+    2 P(K >= k) <= alpha for K ~ Binomial(n, 1/2). n + 1 (unreachable) when even unanimity is not enough (two-sided
+    alpha = 0.05 needs n >= 6). Accepts an int or an array of n."""
+    from scipy.stats import binom
+
+    n = np.asarray(n, int)
+    out = np.empty(n.shape, int)
+    for i, m in np.ndenumerate(n):
+        ks = np.arange(m // 2 + 1, m + 1)
+        okk = 2 * binom.sf(ks - 1, m, 0.5) <= alpha
+        out[i] = ks[np.argmax(okk)] if okk.any() else m + 1
+    return int(out) if out.ndim == 0 else out
+
+
 # --------------------------------------------------------------------------
 # Correlation tests
 # --------------------------------------------------------------------------
@@ -371,7 +612,7 @@ def compare_r(x1, x2, y, nboot: int = 9999, rng=None) -> dict:
 def auc(score, label) -> float:
     """Area under the ROC curve of `score` for binary `label` (1 = event):
     the Mann-Whitney probability that an event outscores a non-event, ties
-    counted half (average ranks)."""
+    counted half (average ranks). NaN when only one class is present."""
     from scipy.stats import rankdata
 
     score = np.asarray(score, float)

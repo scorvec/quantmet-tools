@@ -194,3 +194,123 @@ def test_compare_r_and_auc():
     brute = np.mean([(a > b) + 0.5 * (a == b) for a in sc[lab == 1] for b in sc[lab == 0]])
     np.testing.assert_allclose(S.auc(sc, lab), brute)
     np.testing.assert_allclose(S.auc(np.r_[1, 1, 2, 2], np.r_[0, 1, 0, 1]), 0.5)
+
+
+# --------------------------------------------------------------------------
+# 0.4.6 additions
+# --------------------------------------------------------------------------
+def test_bh_cut_is_the_benjamini_hochberg_threshold():
+    for seed in range(5):
+        p = _pvals(seed)
+        for alpha in (0.05, 0.10):
+            cut = S.bh_cut(p, alpha)
+            np.testing.assert_array_equal(S.benjamini_hochberg(p, alpha), np.isfinite(p) & (p <= cut))
+            if np.isfinite(cut):
+                assert cut in p and np.nanmax(S.fdr_adjust(p)[p <= cut]) <= alpha
+    assert np.isnan(S.bh_cut([0.5, 0.9])) and np.isnan(S.bh_cut([np.nan]))
+    assert S.bh_cut([0.01, 0.02, 0.03, np.nan], 0.1) == 0.03
+
+
+def test_block_bootstrap_indices():
+    idx = S.block_bootstrap_indices(10, 3, 500, rng=0)
+    assert idx.shape == (500, 10) and idx.min() >= 0 and idx.max() <= 9
+    d = np.diff(idx, axis=1) % 10
+    assert ((d == 1).sum(1) >= 6).all()  # 4 blocks of 3: at least 6 of the 9 steps are within a block
+    np.testing.assert_allclose(np.bincount(idx.ravel(), minlength=10) / idx.size, 0.1, atol=0.01)  # circular: even
+    mb = S.block_bootstrap_indices(10, 3, 2000, rng=0, circular=False)
+    assert mb.max() <= 9 and np.bincount(mb.ravel(), minlength=10)[0] < np.bincount(mb.ravel(), minlength=10)[5]
+    # block longer than the series: clipped to n
+    np.testing.assert_array_equal(
+        S.block_bootstrap_indices(4, 10, 3, rng=0, circular=False), np.tile(np.arange(4), (3, 1))
+    )
+    rot = S.block_bootstrap_indices(4, 10, 3, rng=0)
+    assert all(((r - r[0]) % 4 == np.arange(4)).all() for r in rot)
+    np.testing.assert_array_equal(
+        S.block_bootstrap_indices(5, 1, 7, rng=1), np.random.default_rng(1).integers(0, 5, (7, 5))
+    )
+
+
+def test_ar1_neff_forms():
+    rng = np.random.default_rng(8)
+    x = _ar1(20000, 0.7, rng)
+    y = _ar1(20000, 0.5, rng)
+    n = x.size
+    assert S.ar1_neff(x) == pytest.approx(n * (1 - 0.49) / (1 + 0.49), rel=0.03)
+    assert S.ar1_neff(x, kind="mean") == pytest.approx(n * 0.3 / 1.7, rel=0.05)
+    assert S.ar1_neff(x, y) == pytest.approx(n * (1 - 0.35) / (1 + 0.35), rel=0.03)
+    assert S.ar1_neff(_ar1(20000, 0.97, rng), kind="mean") == pytest.approx(n * 0.1 / 1.9, rel=0.01)  # clipped
+    assert S.ar1_neff(_ar1(20000, -0.5, rng)) == n  # negative r clipped to 0
+    xn = x.copy()
+    xn[::10] = np.nan
+    assert S.ar1_neff(xn) == pytest.approx(0.9 * S.ar1_neff(x), rel=0.03)
+    assert np.isnan(S.ar1_neff([1.0, np.nan]))
+    with pytest.raises(ValueError):
+        S.ar1_neff(x, y, kind="mean")
+
+
+def test_ttest_neff_size_on_persistent_noise():
+    """On AR(1) noise with r = 0.7 a plain t-test rejects a true zero mean far too often; with n_eff for the mean it
+    holds its level."""
+    from scipy import stats
+
+    rng = np.random.default_rng(9)
+    rej = naive = 0
+    for _ in range(400):
+        x = _ar1(200, 0.7, rng)
+        rej += S.ttest_neff(x)["p"] < 0.05
+        naive += stats.ttest_1samp(x, 0.0).pvalue < 0.05
+    assert rej / 400 < 0.09 and naive / 400 > 0.25
+    x = rng.normal(size=300)
+    r = S.ttest_neff(x, clip=(0.0, 0.0))  # no autocorrelation allowed: the ordinary one-sample t-test
+    ref = stats.ttest_1samp(x, 0.0)
+    assert r["t"] == pytest.approx(ref.statistic) and r["p"] == pytest.approx(ref.pvalue) and r["neff"] == 300
+    y = rng.normal(0.5, 2.0, size=150)
+    r2 = S.ttest_neff(x, y, clip=(0.0, 0.0))
+    ref2 = stats.ttest_ind(x, y, equal_var=False)
+    assert r2["t"] == pytest.approx(ref2.statistic) and r2["p"] == pytest.approx(ref2.pvalue)
+    assert S.ttest_neff(x, df="n-1", clip=(0.0, 0.0))["df"] == 299
+    with pytest.raises(ValueError):
+        S.ttest_neff(x, df="n")
+
+
+def test_welch_satterthwaite_matches_scipy_and_undefined_is_nan():
+    from scipy import stats
+
+    rng = np.random.default_rng(10)
+    a, b = rng.normal(0, 1, 30), rng.normal(0.4, 3, 12)
+    t, df, p = S.welch_satterthwaite(a.mean() - b.mean(), (a.var(ddof=1), b.var(ddof=1)), (a.size, b.size))
+    ref = stats.ttest_ind(a, b, equal_var=False)
+    assert t == pytest.approx(ref.statistic) and p == pytest.approx(ref.pvalue)
+    assert df == pytest.approx(ref.df)
+    t, df, p = S.welch_satterthwaite(1.0, (0.0, 0.0), (5, 5))  # zero variance: undefined, never p = 1
+    assert np.isnan(df) and np.isnan(p)
+    _, df, p = S.welch_satterthwaite(np.array([0.5, 0.5]), (np.array([1.0, 1.0]), 1.0), (np.array([10, 1]), 10))
+    assert np.isfinite(p[0]) and np.isnan(p[1]) and np.isnan(df[1])  # n = 1 has no variance estimate
+
+
+def test_sign_test_and_threshold():
+    from scipy.stats import binomtest
+
+    x = np.array([1.0, 2, 3, -1, 4, 5, 0, 0, 0, np.nan, 6, 7])
+    r = S.sign_test(x)
+    assert (r.k, r.n) == (7, 8) and r.p == pytest.approx(binomtest(7, 8).pvalue)
+    h = S.sign_test(x, zeros="half")
+    assert (h.k, h.n) == (8, 10) and h.p == pytest.approx(binomtest(8, 10).pvalue)
+    g = S.sign_test(x, zeros="negative")
+    assert (g.k, g.n) == (7, 11) and g.p == pytest.approx(binomtest(7, 11).pvalue)
+    m = np.random.default_rng(3).normal(size=(5, 4, 20))
+    rr = S.sign_test(m, axis=-1)
+    assert rr.p.shape == (5, 4)
+    assert rr.p[2, 1] == pytest.approx(binomtest(int((m[2, 1] > 0).sum()), 20).pvalue)
+    assert np.isnan(S.sign_test(np.zeros(4)).p)
+    assert S.sign_test_k(20, 0.05) == 15 and S.sign_test_k(5, 0.05) == 6 and S.sign_test_k(6, 0.05) == 6
+    for n in range(1, 60):
+        k = S.sign_test_k(n, 0.10)
+        if k <= n:
+            assert S.sign_test(np.r_[np.ones(k), -np.ones(n - k)]).p <= 0.10
+            assert S.sign_test(np.r_[np.ones(k - 1), -np.ones(n - k + 1)]).p > 0.10
+    np.testing.assert_array_equal(S.sign_test_k(np.array([20, 5]), 0.05), [15, 6])
+
+
+def test_auc_one_class_is_nan():
+    assert np.isnan(S.auc([0.1, 0.5, 0.9], [1, 1, 1])) and np.isnan(S.auc([0.1, 0.5], [0, 0]))
