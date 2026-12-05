@@ -86,3 +86,32 @@ def test_column_total_energy_hydrostatic_isothermal_is_analytic():
     qq = np.full_like(t, 1e-3)
     e3 = C.column_energy(t, phi, qq, p, ps, u, v, phis=phis)
     assert np.isclose(e3["total"].item(), exact + (0.5 * 2500.0 + C.LV * 1e-3) * ps.item() / C.G, rtol=1e-12)
+
+
+def test_lat_bounds_on_an_irregular_grid():
+    """A Gaussian-like grid: without bounds the regular-grid dphi is wrong; with lat_bounds the cell areas are exact."""
+    from numpy.polynomial.legendre import leggauss
+
+    x, _ = leggauss(64)
+    lat = np.rad2deg(np.arcsin(x))[::-1]  # 64 Gaussian latitudes, north to south
+    edges = np.r_[90.0, 0.5 * (lat[1:] + lat[:-1]), -90.0]
+    lon = np.arange(0, 360, 5.625)
+    w = C.area_weights(lat, lon, lat_bounds=edges)
+    assert abs(w.sum() - 4 * np.pi) < 1e-12
+    np.testing.assert_allclose(C.area_weights(lat, lon, lat_bounds=np.c_[edges[:-1], edges[1:]]), w)
+    ps = np.full((lat.size, lon.size), 98_000.0)
+    tcw = np.full_like(ps, 25.0)
+    exact = 4 * np.pi * C.A_EARTH**2 * (98_000.0 - C.G * 25.0) / C.G
+    assert abs(C.dry_air_mass(ps, tcw, lat, lon, lat_bounds=edges) / exact - 1) < 1e-12
+    assert abs(C.dry_air_mass(ps, tcw, lat, lon) / exact - 1) > 1e-3  # the regular-grid weights do not fit
+    assert abs(C.global_mean(ps, lat, lon, lat_bounds=edges) - 98_000.0) < 1e-9
+    h = C.mass_aam(ps, lat, lon, hemispheres=True, lat_bounds=edges)
+    exact_o = (C.OMEGA * C.A_EARTH**4 / C.G) * 98_000.0 * 2 * np.pi * (4 / 3)
+    assert abs(h["global"] / exact_o - 1) < 2e-3 and abs(h["nh"] - h["sh"]) < 1e-9 * h["global"]
+
+
+def test_default_weights_unchanged():
+    """Without lat_bounds the weights are the 0.4.5 midpoint-rule ones, bit for bit."""
+    dlam = dphi = np.deg2rad(1.0)
+    ref = np.cos(np.deg2rad(LAT))[:, None] * dlam * dphi * np.ones(len(LON))[None, :]
+    np.testing.assert_array_equal(C.area_weights(LAT, LON), ref)
