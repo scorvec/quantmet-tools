@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Shawn Corvec" }]
 keywords = ["meteorology", "atmospheric dynamics", "stratosphere", "Eliassen-Palm flux",
             "transformed Eulerian mean", "wave activity flux", "equatorial waves",
-            "potential vorticity", "tropical cyclones", "angular momentum", "forecast verification", "CRPS",
+            "potential vorticity", "sudden stratospheric warming", "Madden-Julian oscillation", "tropical cyclones", "angular momentum", "forecast verification", "CRPS",
             "thermodynamics", "wet-bulb temperature", "heat index", "degree days"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Atmospheric Science",
 ]
 dependencies = ["numpy", "scipy"]

@@ -75,8 +75,10 @@ nav:
           - quantmet.helmholtz: api/helmholtz.md
           - quantmet.gill: api/gill.md
           - quantmet.qbo: api/qbo.md
+          - quantmet.strat: api/strat.md
       - Tropical waves and cyclones:
           - quantmet.wk_filter: api/wk_filter.md
+          - quantmet.mjo: api/mjo.md
           - quantmet.tc: api/tc.md
           - quantmet.tc_detect: api/tc_detect.md
       - Ensembles, statistics and verification:
@@ -90,5 +92,7 @@ nav:
       - Budgets and spectra:
           - quantmet.conservation: api/conservation.md
           - quantmet.dct_spectra: api/dct_spectra.md
+      - Grids:
+          - quantmet.grid: api/grid.md
   - Citing: citing.md
   - Changelog: changelog.md

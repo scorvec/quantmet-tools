@@ -20,7 +20,7 @@ pip install "quantmet-tools[helmholtz]"    # + pyshtools, xarray (helmholtz; the
 pip install "quantmet-tools[tc]"           # + eccodes for ECMWF track BUFR, pyshtools/xarray for the outflow wind
 ```
 
-The package imports as `quantmet`. Python 3.10 to 3.12. Releases before 0.4.4 are not on PyPI; install one
+The package imports as `quantmet`. Python 3.10 to 3.13. Releases before 0.4.4 are not on PyPI; install one
 from its tag: `pip install "quantmet @ git+https://github.com/scorvec/quantmet-tools@v0.4.2"`.
 
 `quantmet.degdays.local_days` needs the IANA time-zone database (`pip install tzdata` where the system has
@@ -55,21 +55,24 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `tem` | transformed-Eulerian-mean diagnostics: residual circulation, E–P flux and divergence by wavenumber, downward control, eddy heat flux |
 | `epflux` | quasi-geostrophic E–P flux with a per-member ensemble path; Charney–Drazin propagation ceiling |
 | `waf` | Takaya–Nakamura wave-activity flux per ensemble member |
-| `pv` | Ertel PV on pressure levels, the dynamic tropopause, PV on isentropes |
+| `pv` | Ertel PV on pressure levels (global, regional, rotated-pole or map-projected grids), the dynamic tropopause, PV on isentropes |
 | `packets` | Rossby wave-packet envelope and latitude-band means |
 | `helmholtz` | velocity potential, streamfunction, divergent and rotational wind by spherical harmonics |
 | `gill` | steady Gill response to tropical heating from SST or rainfall |
 | `qbo` | the QBO zero-wind line |
+| `strat` | major sudden stratospheric warmings by the Charlton–Polvani rule (separation, final warming, end of record) |
 | `wk_filter` | Wheeler–Kiladis space-time filtering of equatorial waves |
+| `mjo` | RMM-style projection onto caller-supplied EOFs, Wheeler–Hendon phases |
 | `tc` | ECMWF cyclone-track BUFR decoding, recurvature, outflow–jet interaction, Hart phase space |
 | `tc_detect` | closed-circulation cyclone candidates from sea-level pressure |
 | `ensemble` | ensemble sensitivity and member-group composites with FDR masking |
 | `conservation` | global dry-air mass, column water and energy, angular momentum and its torques |
+| `grid` | box means with longitude wrap, polar-cap means, cos-latitude or exact cell-area weights |
 | `dct_spectra` | kinetic-energy spectra on limited-area grids, spectral slope, effective resolution |
-| `stats` | Benjamini–Hochberg FDR, Prais–Winsten regression, variance inflation, block bootstrap, partial-correlation tests |
-| `verify` | CRPS (ensemble, fair, Gaussian), rank histograms, Brier decomposition, Diebold–Mariano test, strict pairing |
+| `stats` | Benjamini–Hochberg FDR and its cut, Prais–Winsten regression, variance inflation, AR(1) effective sample size and t-tests, event (cluster) bootstrap, block bootstrap, sign and Welch–Satterthwaite tests, partial-correlation tests |
+| `verify` | CRPS (ensemble, fair, Gaussian), ranked probability score, rank histograms, Brier decomposition, Diebold–Mariano test, block-bootstrap skill scores, strict pairing |
 | `thermo` | moist thermodynamics: vapour pressure, humidity conversions, θ and θ<sub>e</sub> variants, wet bulb, LCL, column integrals, heat index, wind chill |
-| `degdays` | degree days: midpoint and integral conventions, weighted aggregation, local days, balance-point fit |
+| `degdays` | degree days: midpoint and integral conventions, weighted aggregation, local days, balance-point fit; 366-slot and no-leap day of year, harmonic seasonal cycles |
 | `constants` | the SI constants `thermo` uses |
 
 ## Develop

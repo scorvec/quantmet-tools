@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.4.6 — 2026-12-05
+
+### Fixed
+
+- **`quantmet.tc_detect`**: one NaN voided candidates far away from it. The summed-area table was a running sum of
+  the raw field, so a NaN poisoned every box with a corner after it in both row and column (one masked cell at 55N, 5E
+  removed three lows thousands of km away). The table now sums the finite pressures and a second table counts the
+  non-finite cells; a candidate is voided only when its annulus (outer box minus inner box) holds one, as 0.4.3
+  intended. The kernel also stops at `max_cands` inside a row (it could write past the output buffers when one row
+  held more candidates than were left), and `detect_candidates` warns (`RuntimeWarning`) when the cap is reached.
+  The kernel is rebuilt automatically.
+- **`quantmet.epflux`** (`ep_flux`, `ensemble_ep_flux`, both `theta_p` profiles): static stability through ln theta
+  in ln p (`tem.theta_p`), as `tem` and `pv` have used since 0.4.5. `np.gradient(theta, ln p) / p` gave 0.80 of the
+  true value at 10 hPa on ECMWF's open-data levels (isothermal profile), which scales F_p there.
+- **`quantmet.epflux.ensemble_ep_flux`**: the below-ground share is averaged over the members that carry `psfc`
+  (its sum was divided by every member, and none was used when the first member had none). The docstring says the
+  member-mean quadratics give approximately, not exactly, the mean of the per-member fluxes.
+- **`quantmet.degdays.local_days`**: half- and quarter-hour time zones at sub-hourly steps. The local date and hour
+  were cached per UTC hour, so at 30-minute steps half the samples of St John's (-3:30) fell on the wrong local day and
+  Kolkata's local hours ran past 24. The UTC offset is now cached per 15 minutes and the local time is UTC + offset;
+  whole-hour zones are unchanged.
+- **`quantmet.verify.crps_gaussian`** and **`quantmet.degdays.expected_dd`**: a NaN sigma took the sigma = 0 branch
+  (|y - mu|, or the degree days of mu). The degenerate branch is now only for sigma == 0; NaN in, NaN out.
+- **`quantmet.thermo` column integrals** (`column_integral`, `precipitable_water`, `column_water`,
+  `column_moist_static_energy`, `column_enthalpy`): a NaN surface pressure gave 0; it gives NaN.
+- **`quantmet.wk_filter`**: `taper=0` (or a record shorter than 1 / taper) still halved the first and last samples;
+  the taper now covers int(taper x length) samples at each end, none when that is 0.
+- **`quantmet.stats.event_bootstrap`**: rows with a negative event id (-1, inactive in `label_events`) were averaged
+  in and resampled as one more event; they are dropped.
+- **`quantmet.tc.et_times`**: completion was reported without an onset; it is None when there is no onset (Evans &
+  Hart 2003).
+- **`quantmet.pv.ertel_pv`**: rows at +-90 deg read thousands of PVU (the zonal derivative divides by the clipped
+  cos phi, the meridional one is one-sided), and the default smoothing spread that into the next row. Each pole row is
+  now the zonal mean of the next row's PV, set before the smoothing.
+- **`quantmet.qbo.zero_line`**: missing data has its own flag, 3 (`MISSING`); it shared flag 1 with "no westerlies".
+  Flags 0-2 keep their meaning; `FOUND`, `NO_WESTERLIES`, `CENSORED` and `MISSING` are exported.
+- **`quantmet.stats.acf_inflation`**: a series with no finite value gives NaN (it gave 1), and duplicate days in
+  `times` raise `ValueError` (the later row silently replaced the earlier).
+
+### Added
+
+- **`quantmet.stats`**: `bh_cut` (the Benjamini-Hochberg threshold; `benjamini_hochberg` is now `p <= bh_cut`, the
+  same mask); `block_bootstrap_indices` (circular or moving blocks, a block longer than the series clipped to it);
+  `ar1_neff` (Bretherton et al. 1999 effective sample size for a correlation or variance, or the AR(1) form for a
+  mean) and `ttest_neff` (one- and two-sample t-tests on it); `sign_test` (with a rule for zeros) and `sign_test_k`
+  (the agreement count a given n needs); `welch_satterthwaite` (t, df, p; NaN where df is undefined, never p = 1).
+  `auc` documents its NaN for a single class.
+- **`quantmet.verify`**: `rps`, the ranked probability score (cumulative, unnormalised; the docstring gives the
+  K - 1 normalisation), and `skill_bootstrap`, a skill score 1 - mean(score) / mean(ref) with a block-bootstrap
+  percentile interval and two-sided p.
+- **`quantmet.degdays`**: `noleap_doy` (365-day calendar, 29 Feb on 28 Feb's slot) and a `base=0|1` argument for it
+  and `doy366` (default 0, unchanged); `sel_doy`, cyclic day-of-year windows; `harmonic_design` and `fit_harmonics`
+  (mean + harmonics + optional trend on the 366, no-leap or 365.25-day calendar, NaN skipped per series), whose
+  `HarmonicFit.evaluate` rebuilds the cycle on any dates.
+- **`quantmet.strat`** (new): `ssw_cp07`, major sudden stratospheric warmings by Charlton & Polvani (2007) - onset
+  after westerlies inside the season, 20 westerly days between events, the final-warming test (10 westerly days by 30
+  April) - with `truncated="drop"|"keep"` for onsets whose return test the end of the record cuts off.
+- **`quantmet.mjo`** (new): `rmm_project`, the RMM-style projection of normalised, meridionally averaged OLR, u850
+  and u200 anomalies onto caller-supplied EOFs, and `rmm_phase`, Wheeler-Hendon phases 1-8 with half-open octants
+  decided by exact comparisons and 0 (or NaN) below an amplitude threshold.
+- **`quantmet.grid`** (new): `box_mean` (longitude wrap across 0 or the date line on any longitude convention,
+  closed or east-open bounds, NaN skipped with renormalised weights), `cap_mean` (either hemisphere), `lat_weights`
+  (cos latitude or exact cell area from edges) and `regular_lat_edges`.
+- **`quantmet.pv`**: `ertel_pv` takes `f` (e.g. from the true latitude of a rotated-pole grid) and `periodic=False`
+  for limited-area grids; `ertel_pv_xy` computes Ertel PV on a conformal map projection from the grid spacing, map
+  factor and Coriolis parameter.
+- **`quantmet.conservation`**: every global integral takes optional `lat_bounds` (latitude cell edges) for exact
+  cell areas on irregular latitudes; without it the results are bit-identical to 0.4.5.
+
+### Changed
+
+- Python 3.13 is declared in the classifiers and the README (CI already tested it); the sdist includes `tests/`.
+
+### Results that move for existing callers
+
+- `epflux`: F_p and the force wherever the levels are widely spaced (above all the top level).
+- `pv.ertel_pv`: rows at +-90 deg, and with `smooth=True` the row next to each pole; nothing else.
+- `qbo.zero_line`: profiles with missing data return flag 3 instead of 1 (the index stays NaN).
+- `stats.acf_inflation`: only all-NaN series (NaN instead of 1) and duplicate days (an error).
+- `stats.event_bootstrap`: only when `events` holds negative ids.
+- `wk_filter`: records shorter than 1 / taper (20 samples at the default 0.05) are no longer tapered.
+- `tc.et_times`, `degdays.local_days` (half- and quarter-hour zones), `crps_gaussian` / `expected_dd` (NaN sigma),
+  the column integrals (NaN ps), `tc_detect` (fields with NaN, or more candidates than `max_cands`): as listed above.
+- Unchanged: `stats.benjamini_hochberg`, `fdr_adjust`, `prais_winsten`, `segment_starts`, `residualize`,
+  `partial_corr_test`; `degdays.doy366`; `pv.on_isentrope`, `pv.dynamic_tropopause` (for the same PV input; PV from
+  `ertel_pv` on a grid with pole rows differs there); `waf.tn01_flux`; `verify.crps_fair`; `conservation` without
+  `lat_bounds`.
+
 ## 0.4.5 — 2026-11-16
 
 ### Fixed
