@@ -28,6 +28,29 @@ def test_resting_atmosphere_pv_is_f_times_stability():
     assert (pv[:, LAT > 5] > 0).all() and (pv[:, LAT < -5] < 0).all()  # stable: PV has the sign of f
 
 
+def test_pole_rows_are_bounded_and_match_the_next_row():
+    """Solid-body rotation u = U cos(phi) on a grid with both poles: PV = -g (f + 2 U sin(phi) / a) d theta/dp.
+    Before 0.4.6 the pole rows divided by the clipped cos(phi) and read thousands of PVU (smoothing then spread
+    them into the next row)."""
+    from quantmet.constants import A_EARTH
+
+    lat = np.arange(90.0, -90.1, -2.5)
+    tz = np.maximum(288.0 - 6.5e-3 * 7000 * np.log(1e5 / LEV), 216.65)
+    shape = (len(LEV), len(lat), len(LON))
+    t = np.broadcast_to(tz[:, None, None], shape).copy()
+    u = np.broadcast_to(30.0 * np.cos(np.deg2rad(lat))[None, :, None], shape).copy()
+    th_p = theta_p(potential_temperature(tz, LEV), LEV, axis=0)
+    phi = np.deg2rad(lat)
+    expect = -G * (2 * OMEGA * np.sin(phi) + 2 * 30.0 * np.sin(phi) / A_EARTH)[None, :] * th_p[:, None] * 1e6
+    for smooth in (False, True):
+        pv, _ = ertel_pv(t, u, np.zeros(shape), LEV, lat, LON, smooth=smooth)
+        assert np.isfinite(pv).all()
+        for j, nb in ((0, 1), (-1, -2)):
+            np.testing.assert_allclose(pv[:, j], pv[:, nb], rtol=0.01)  # pole row ~ the row next to it
+            np.testing.assert_allclose(pv[:, j, 0], expect[:, j], rtol=0.01)
+        np.testing.assert_allclose(pv[:, 2:-2, 0], expect[:, 2:-2], rtol=0.01)
+
+
 def test_dynamic_tropopause_interpolates_in_pv():
     pv = np.broadcast_to(np.linspace(0.2, 5.0, len(LEV))[:, None, None], (len(LEV), 3, 4)).copy()
     th = np.broadcast_to(np.linspace(290, 380, len(LEV))[:, None, None], pv.shape).copy()

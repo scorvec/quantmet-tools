@@ -11,6 +11,9 @@ Implementation notes that matter in practice:
 - Pressure derivatives use np.gradient on the ACTUAL pressure levels (second order on a non-uniform grid), the
   stability d theta/dp through ln theta in ln p (quantmet.tem.theta_p);
   horizontal derivatives are centred, periodic in longitude.
+- POLE ROWS. A row at +-90 deg has no zonal derivative (1/cos phi) and only a one-sided meridional one; computed as
+  is it reads thousands of PVU. Since 0.4.6 each pole row is the zonal mean of the PV of the row next to
+  it, set before the smoothing so nothing spreads from the pole.
 - PV does not survive ensemble averaging: a mean of fifty tropopause folds is a smear, so compute it per member
   (or on one member) and never on the ensemble-mean fields.
 - A light 3-point smoothing in each horizontal direction (``smooth=True``, the default) tames the grid-scale noise of
@@ -51,7 +54,9 @@ def ertel_pv(
     """Ertel PV (PVU) and theta (K) on the pressure grid for one time.
 
     t, u, v : (lev, lat, lon); p_pa : (lev,) in Pa (any order, monotonic); lat, lon in degrees, regular, lon global
-    (periodic). Returns (pv, theta), both (lev, lat, lon). Southern-hemisphere PV is negative (f < 0)."""
+    (periodic). Returns (pv, theta), both (lev, lat, lon). Southern-hemisphere PV is negative (f < 0). A row at +-90 deg
+    is the zonal mean of the next row's PV (before smoothing); before 0.4.6 it was the raw finite difference, which
+    divides by the clipped cos(phi) and ran to thousands of PVU."""
     t = np.asarray(t, float)
     u = np.asarray(u, float)
     v = np.asarray(v, float)
@@ -74,6 +79,12 @@ def ertel_pv(
     u_p = np.gradient(u, p_pa, axis=0)
     v_p = np.gradient(v, p_pa, axis=0)
     pv = -G0 * ((zeta + f) * th_p - v_p * ddx(th) + u_p * ddy(th)) * 1e6
+    pole = np.isclose(np.abs(np.asarray(lat, float)), 90.0)
+    if pole.all():
+        raise ValueError("ertel_pv needs at least one latitude off the poles")
+    for j in np.flatnonzero(pole):
+        nb = j + 1 if j + 1 < pole.size and not pole[j + 1] else j - 1
+        pv[:, j] = pv[:, nb].mean(axis=-1, keepdims=True)
     if smooth:
         pv = (pv + np.roll(pv, 1, -1) + np.roll(pv, -1, -1)) / 3.0
         pv[:, 1:-1] = (pv[:, :-2] + pv[:, 1:-1] + pv[:, 2:]) / 3.0
