@@ -121,6 +121,21 @@ def test_event_bootstrap():
     assert np.isnan(s1).all() and (m1 == 1).all()
 
 
+def test_event_bootstrap_drops_inactive_rows():
+    """label_events marks inactive steps -1; before 0.4.6 those rows were averaged in and resampled as one event."""
+    key = np.array([1, 1, 1, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0])
+    act = key > 0
+    ev = S.label_events(key, act)
+    X = np.where(act, 5.0, 0.0)[:, None] + np.arange(18.0)[:, None] * act[:, None]
+    m_all, _, b_all = S.event_bootstrap(X, ev, nboot=200, rng=0, return_samples=True)
+    m_act, _, b_act = S.event_bootstrap(X[act], ev[act], nboot=200, rng=0, return_samples=True)
+    np.testing.assert_array_equal(m_all, m_act)
+    np.testing.assert_array_equal(b_all, b_act)
+    assert m_all[0] == X[act].mean()
+    m, se = S.event_bootstrap(np.ones((3, 1)), np.array([-1, -1, 0]))
+    assert m[0] == 1.0 and np.isnan(se[0])  # one event left
+
+
 def test_label_events():
     key = np.array([1, 1, 2, 2, 2, 3, 3, 1])
     act = np.array([1, 1, 1, 0, 1, 1, 1, 1], bool)

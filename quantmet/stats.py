@@ -228,6 +228,9 @@ def event_bootstrap(X, events, nboot: int = 1000, rng=None, return_samples: bool
     """Composite mean of X (ndays, ...) over its rows and its standard error
     from an EVENT bootstrap: events (one id per row) are resampled with
     replacement and carry all their rows. NaN in X is skipped per cell.
+    Rows with a negative id (-1, inactive in label_events) belong to no
+    event and are dropped from the mean and the resampling (before 0.4.6
+    they were resampled together as one more event).
 
     Returns (mean, se), plus the (nboot, ...) bootstrap means if
     return_samples. se is NaN with fewer than two events."""
@@ -235,6 +238,9 @@ def event_bootstrap(X, events, nboot: int = 1000, rng=None, return_samples: bool
     ev = np.asarray(events)
     if ev.shape[0] != X.shape[0]:
         raise ValueError("one event id per row of X")
+    if np.issubdtype(ev.dtype, np.number):
+        inside = ev >= 0
+        X, ev = X[inside], ev[inside]
     rng = np.random.default_rng(rng)
     flat = X.reshape(X.shape[0], -1)
     ok = np.isfinite(flat)
