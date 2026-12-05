@@ -105,6 +105,20 @@ def test_acf_inflation_lags_are_calendar_days_across_29_february():
     np.testing.assert_allclose(S.acf_inflation(x[drop], times=leap[drop]), S.acf_inflation(gapped))
 
 
+def test_acf_inflation_empty_series_and_duplicate_days():
+    """Before 0.4.6 an all-NaN series gave an inflation of 1 and a repeated day silently replaced the earlier row."""
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=(50, 2))
+    x[:, 1] = np.nan
+    out = S.acf_inflation(x)
+    assert np.isfinite(out[0]) and np.isnan(out[1])
+    np.testing.assert_allclose(out[0], S.acf_inflation(x[:, 0]))
+    times = np.datetime64("2026-01-01") + np.arange(50)
+    times[10] = times[9]
+    with pytest.raises(ValueError, match="duplicate"):
+        S.acf_inflation(x[:, 0], times=times)
+
+
 def test_event_bootstrap():
     rng = np.random.default_rng(11)
     ne, L = 60, 5

@@ -50,6 +50,7 @@ Requires: numpy, scipy (distributions, ranks).
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -188,22 +189,31 @@ def acf_inflation(res, times=None, lags: int = 10, clip=(1.0, None)) -> np.ndarr
     times : optional datetime64-like array (one per row); the rows are then
             placed on a daily grid with NaN gaps, so the lags are in days
             even when some days are missing. None: rows are consecutive.
-    clip  : (lo, hi) bounds on the result (None = open)."""
+            Two rows on the same day raise ValueError (before 0.4.6 the
+            later one silently replaced the earlier).
+    clip  : (lo, hi) bounds on the result (None = open).
+    A series with no finite value gives NaN (1 before 0.4.6)."""
     R = np.asarray(res, float)
     if times is not None:
         d = np.asarray(times, dtype="datetime64[D]")
+        if np.unique(d).size != d.size:
+            raise ValueError("duplicate days in times")
         k = (d - d.min()).astype(int)
         full = np.full((k.max() + 1, *R.shape[1:]), np.nan)
         full[k] = R
         R = full
-    R = R - np.nanmean(R, 0)
-    v = np.nanmean(R * R, 0)
-    infl = np.ones(R.shape[1:])
-    for k in range(1, lags + 1):
-        rk = np.nanmean(R[k:] * R[:-k], 0) / v
-        infl = infl + 2 * (1 - k / (lags + 1)) * np.nan_to_num(rk)
+    empty = ~np.isfinite(R).any(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN series: NaN below
+        R = R - np.nanmean(R, 0)
+        v = np.nanmean(R * R, 0)
+        infl = np.ones(R.shape[1:])
+        for k in range(1, lags + 1):
+            rk = np.nanmean(R[k:] * R[:-k], 0) / v
+            infl = infl + 2 * (1 - k / (lags + 1)) * np.nan_to_num(rk)
     lo, hi = clip
-    return np.clip(infl, lo, hi) if (lo is not None or hi is not None) else infl
+    infl = np.clip(infl, lo, hi) if (lo is not None or hi is not None) else infl
+    return np.where(empty, np.nan, infl)
 
 
 # --------------------------------------------------------------------------
