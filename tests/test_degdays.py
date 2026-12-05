@@ -151,6 +151,28 @@ def test_local_days_dst():
     assert np.datetime64("2026-10-31") not in D.local_days(gap, ny).dates
 
 
+@pytest.mark.parametrize("tz", ["America/St_Johns", "Asia/Kolkata", "Asia/Kathmandu"])
+def test_local_days_half_and_quarter_hour_zones_at_sub_hourly_steps(tz):
+    """Before 0.4.6 the local date and hour were cached per UTC hour, so at 30-minute steps a :30 zone put half of
+    its samples on the wrong side of local midnight (St John's, -3:30) and gave local hours past 24 (Kolkata)."""
+    from zoneinfo import ZoneInfo
+
+    z = ZoneInfo(tz)
+    # 30-minute samples over ten days that include St John's spring-forward (2026-03-08, 02:00 local)
+    t = np.arange("2026-03-03T00:00", "2026-03-13T00:00", 30, dtype="datetime64[m]")
+    ld = D.local_days(t, tz, complete=False)
+    for d, idx in zip(ld.dates, ld.index):
+        for i in idx:
+            u = dt.datetime.fromtimestamp(int(t[i].astype("datetime64[s]").astype(np.int64)), dt.timezone.utc)
+            loc = u.astimezone(z)
+            assert np.datetime64(loc.date(), "D") == d
+            assert ld.local_hour[i] == loc.hour + loc.minute / 60.0
+    assert ld.local_hour.max() < 24
+    full = D.local_days(t, tz)
+    np.testing.assert_array_equal(full.n, full.expected)  # every complete day holds hours / step samples
+    assert set(full.n) <= {46, 48}
+
+
 def test_doy366():
     d = ["2024-02-28", "2024-02-29", "2024-03-01", "2025-02-28", "2025-03-01", "2025-12-31", "2024-12-31", "2025-01-01"]
     np.testing.assert_array_equal(D.doy366(d), [58, 59, 60, 58, 60, 365, 365, 0])

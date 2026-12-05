@@ -255,17 +255,20 @@ def local_days(times_utc, tz, step_hours=None, complete: bool = True) -> LocalDa
     sec = _utc_seconds(times_utc)
     if step_hours is None:
         step_hours = float(np.median(np.diff(np.sort(sec)))) / 3600.0 if sec.size > 1 else 1.0
-    loc_date = np.empty(sec.size, "datetime64[D]")
-    loc_hour = np.empty(sec.size)
-    cache = {}
+    # The UTC offset is looked up once per 15-minute block (modern offsets and their changes fall on quarter hours) and the
+    # local wall clock is s + offset; a per-hour lookup of the local date and hour misplaced the samples of :30 and
+    # :45 zones (St John's, India, Nepal) at sub-hourly steps before 0.4.6.
+    offset = {}
+    loc = np.empty(sec.size, np.int64)
     for i, s in enumerate(sec):
-        hour = int(s // 3600)
-        if hour not in cache:
-            u = _dt.datetime.fromtimestamp(hour * 3600, _dt.timezone.utc).astimezone(z)
-            cache[hour] = (np.datetime64(u.date(), "D"), u.hour + u.minute / 60.0)
-        d, h0 = cache[hour]
-        loc_date[i] = d
-        loc_hour[i] = h0 + (s - hour * 3600) / 3600.0
+        q = int(s // 900)
+        if q not in offset:
+            offset[q] = int(
+                _dt.datetime.fromtimestamp(q * 900, _dt.timezone.utc).astimezone(z).utcoffset().total_seconds()
+            )
+        loc[i] = s + offset[q]
+    loc_date = (loc // 86400).astype("datetime64[D]")
+    loc_hour = (loc % 86400) / 3600.0
     days, inv = np.unique(loc_date, return_inverse=True)
     hours = day_length_hours(days, z) if days.size else np.zeros(0)
     expected = np.floor(hours / step_hours + 1e-9).astype(int)
