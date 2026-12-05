@@ -141,3 +141,44 @@ def test_ep_flux_carries_a_leading_member_axis():
             one = epflux.ep_flux(u[m], v[m], t[m], lat, plev, theta_p=theta_p, psfc=ps[m], smooth_deg=5.0)
             for a, b in ((r.fphi[m], one.fphi), (r.fp[m], one.fp), (r.force[m], one.force), (r.below[m], one.below)):
                 assert np.allclose(a, b, equal_nan=True)
+
+
+# ---- 0.4.6: static stability through ln theta in ln p ----
+def _isothermal_eddies(plev, lat, nlon=72, t0=220.0, amp_t=2.0, amp_v=5.0):
+    lon = np.linspace(0.0, 360.0, nlon, endpoint=False)
+    wave = np.cos(np.deg2rad(lon))
+    shape = (plev.size, lat.size, nlon)
+    t = np.broadcast_to(t0 + amp_t * wave, shape).copy()
+    v = np.broadcast_to(amp_v * wave, shape).copy()
+    return np.zeros(shape), v, t
+
+
+@pytest.mark.parametrize("theta_p", ["zonal", "global"])
+def test_static_stability_on_sparse_top_levels_is_analytic(theta_p):
+    """np.gradient(theta, ln p) / p gave 0.80 of d theta/dp at 10 hPa (the one-sided top level) on ECMWF's open-data
+    levels for an isothermal profile; ln theta is linear in ln p there, so the 0.4.6 form is exact."""
+    from quantmet.constants import A_EARTH, KAPPA, OMEGA
+
+    plev = np.array([1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100, 50, 10.0])
+    lat = np.array([40.0, 50.0, 60.0, 70.0])
+    u, v, t = _isothermal_eddies(plev, lat)
+    r = ep_flux(u, v, t, lat, plev, kmax=3, theta_p=theta_p)
+    p = plev * 100.0
+    fac = (1000.0 / plev) ** KAPPA
+    theta = 220.0 * fac
+    vth = 0.5 * 5.0 * 2.0 * fac  # [v'theta'] of two cosines in phase
+    dthdp = -KAPPA * theta / p
+    latr = np.deg2rad(lat)
+    fp = A_EARTH * np.cos(latr) * 2 * OMEGA * np.sin(latr) * vth[:, None] / dthdp[:, None]
+    np.testing.assert_allclose(r.fp, fp, rtol=1e-9)
+
+
+def test_ensemble_below_ground_share_uses_the_members_that_have_psfc():
+    plev = np.array([1000.0, 850.0, 500.0])
+    lat = np.array([40.0, 50.0, 60.0])
+    u, v, t = _isothermal_eddies(plev, lat, nlon=8)
+    ps = np.full((lat.size, 8), 900e2)  # 1000 hPa below ground everywhere: share 1
+    for members in ([(u, v, t, ps), (u, v, t)], [(u, v, t), (u, v, t, ps)]):
+        r = ensemble_ep_flux(members, lat, plev)
+        np.testing.assert_array_equal(r.below, below_ground_share(ps, plev))
+    assert ensemble_ep_flux([(u, v, t)] * 2, lat, plev).below is None

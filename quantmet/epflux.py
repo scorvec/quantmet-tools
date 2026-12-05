@@ -19,7 +19,11 @@ Implementation notes that matter in practice:
   tropospheric stability above the polar tropopause and is 3-4x too small
   there). A local d(theta)/dp crosses zero in the troposphere and blows the
   heat-flux term up by many orders of magnitude. Either profile is floored at
-  -5e-5 K/Pa.
+  -5e-5 K/Pa. The derivative is taken through ln theta in ln p
+  (quantmet.tem.theta_p, since 0.4.6): np.gradient(theta, ln p) / p is off
+  on widely spaced upper levels (0.80 of the true value at 10 hPa on ECMWF's
+  open-data levels for an isothermal 220 K profile, the top level, which is
+  one-sided).
 - cos(phi) is floored (85 deg) in the divergence *before* any smoothing.
   Smoothing first lets the polar 1/cos(phi) blow-up bleed equatorward and
   bury the real signal; the polar rows are masked in the returned force.
@@ -58,6 +62,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .constants import A_EARTH, G, KAPPA, OMEGA
+from .tem import theta_p as _theta_p
 
 P_REF = 1000.0  # hPa, for potential temperature
 H_SCALE = 7000.0  # m, log-pressure scale height
@@ -139,10 +144,10 @@ def _assemble(
 
     w = np.cos(latr)
     if theta_p == "zonal":
-        dthdp = np.gradient(thbar, lnp, axis=-2) / pc
+        dthdp = _theta_p(thbar, p, axis=-2)
     else:
         th_prof = (thbar * w).sum(axis=-1) / w.sum()
-        dthdp = (np.gradient(th_prof, lnp, axis=-1) / p)[..., None]
+        dthdp = _theta_p(th_prof, p, axis=-1)[..., None]
     dthdp = np.where(dthdp > -5e-5, -5e-5, dthdp)
 
     if below is not None:
@@ -200,29 +205,34 @@ def ensemble_ep_flux(
     bg_frac: float = 0.10,
     smooth_deg: float = 0.0,
 ) -> EPFlux:
-    """Ensemble E-P flux: average the per-member QUADRATICS (equivalently the
-    per-member fluxes -- both are linear in [u'v'], [v'theta']), then form the
-    flux and divergence once. `members` iterates (u, v, t) triples of
+    """Ensemble E-P flux: average the per-member QUADRATICS, then form the
+    flux and divergence once. That is approximately the mean of the
+    per-member fluxes: exactly for F_phi (linear in [u'v']), while F_p divides
+    the mean [v'theta'] by the stability of the member-mean theta profile
+    rather than each member's own. `members` iterates (u, v, t) triples of
     (plev, lat, lon) arrays, or (u, v, t, psfc) quadruples for below-ground
-    masking (the member-mean below-ground share is compared with bg_frac);
-    memory stays O(one member)."""
-    n = 0
+    masking: the below-ground share is averaged over the members that carry
+    psfc (before 0.4.6 its sum was divided by every member, so members
+    without psfc diluted it, and none was used when the first member had
+    none) and compared with bg_frac. Memory stays O(one member)."""
+    n = n_bg = 0
     uv_s = vth_s = th_s = ub_s = bg_s = None
     for mem in members:
         u, v, t = mem[:3]
         psfc = mem[3] if len(mem) > 3 else None
         uv, vth, thbar, ubar = _quadratics(np.asarray(u, float), np.asarray(v, float), np.asarray(t, float), plev, kmax)
-        bg = below_ground_share(psfc, plev) if psfc is not None else None
         if n == 0:
-            uv_s, vth_s, th_s, ub_s, bg_s = uv, vth, thbar, ubar, bg
+            uv_s, vth_s, th_s, ub_s = uv, vth, thbar, ubar
         else:
             uv_s += uv
             vth_s += vth
             th_s += thbar
             ub_s += ubar
-            if bg is not None and bg_s is not None:
-                bg_s = bg_s + bg
         n += 1
+        if psfc is not None:
+            bg = below_ground_share(psfc, plev)
+            bg_s = bg if bg_s is None else bg_s + bg
+            n_bg += 1
     if n == 0:
         raise ValueError("no members supplied")
     return _assemble(
@@ -234,7 +244,7 @@ def ensemble_ep_flux(
         plev,
         polar_mask_deg,
         theta_p,
-        None if bg_s is None else bg_s / n,
+        None if bg_s is None else bg_s / n_bg,
         bg_frac,
         smooth_deg,
     )

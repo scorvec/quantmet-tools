@@ -41,13 +41,17 @@
   imaginary residue to silently discard. A soft-landing pad at the end of
   the record keeps the taper off the most recent days.
 - **Summed-area tables** turn a radius-r ring mean into four lookups,
-  making closed-circulation tests O(1) per gridpoint.
+  making closed-circulation tests O(1) per gridpoint. Sum the finite values
+  and count the missing ones in a second table: a running sum of the raw
+  field carries one NaN into every box past it.
 - **A profile, never a pointwise, static stability** in the QG E–P heat-flux
   term: a local ∂θ/∂p crosses zero in the troposphere and blows the flux up
   by orders of magnitude. Since v0.3 the profile is the ZONAL mean
   [θ](φ, p): the global mean carries tropospheric stability above the polar
   tropopause, 3–4× too small. Take vertical derivatives in **ln p** on the
-  actual levels, **mask below ground before differentiating**, and **floor
+  actual levels, the stability as (θ/p) ∂ln θ/∂ln p (nearly exact on sparse
+  upper levels, where ∂θ/∂ln p is not), **mask below ground before
+  differentiating**, and **floor
   cos φ before smoothing** — smoothing first lets the polar 1/cos φ blow-up
   bleed equatorward and bury the real signal.
 - **Smooth PV before ∇PV**: the divergent wind from a spherical-harmonic
