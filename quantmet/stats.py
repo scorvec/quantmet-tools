@@ -56,6 +56,12 @@ Numerical notes that matter in practice:
   autocorrelations are clipped (default 0 to 0.9): a negative sample r_1
   would inflate n_eff above n, and r_1 near 1 makes it collapse on
   sampling noise.
+- ONE AUTOCORRELATION FOR A WHOLE MAP (field_mean_test). A lag-1 value
+  estimated from 30 maps at one grid point is mostly noise, and points
+  that draw a low one pass the test by luck. Pooling it over the points
+  and undoing Kendall's small-sample bias, E[r] = rho - (1 + 3 rho) / n,
+  gives one stable inflation for the map; the false discovery rate then
+  handles the number of points.
 - THE SIGN TEST NEEDS A ZERO RULE. Ensemble members that agree exactly
   with the reference (precipitation zeros) are neither for nor against;
   sign_test drops them by default, or splits them evenly ("half"), or
@@ -88,6 +94,8 @@ __all__ = [
     "block_bootstrap_indices",
     "ar1_neff",
     "ttest_neff",
+    "field_mean_test",
+    "FieldMeanTest",
     "sign_test",
     "SignTest",
     "sign_test_k",
@@ -457,6 +465,68 @@ def welch_satterthwaite(diff, var_terms, n_terms):
     if np.ndim(t) == 0 and np.ndim(df) == 0:
         return float(t), float(df), float(p)
     return t, df, p
+
+
+@dataclass
+class FieldMeanTest:
+    """field_mean_test's result. mean and p (two-sided) per point, NaN where fewer than min_n values; n the values per
+    point; rho the pooled lag-1 autocorrelation used. significant(alpha) masks the points that pass at the
+    false discovery rate alpha."""
+
+    mean: np.ndarray
+    p: np.ndarray
+    n: np.ndarray
+    rho: float
+
+    def significant(self, alpha: float = 0.05) -> np.ndarray:
+        """True where the mean differs from zero at the false discovery rate alpha (benjamini_hochberg)."""
+        return benjamini_hochberg(self.p, alpha)
+
+
+def field_mean_test(
+    x, axis: int = 0, min_n: int = 10, rho: float | None = None, rho_max: float = 0.9, df: str = "neff-1"
+) -> FieldMeanTest:
+    """Is the time mean different from zero, at each point of a map? A t-test of every series of x along `axis` (in
+    time order, evenly spaced; NaN = missing), for forecast errors, differences of two forecasts, or anomalies.
+
+    The variance of each mean is inflated by (1 + rho) / (1 - rho), rho one lag-1 autocorrelation for the whole field:
+    the mean of the points' estimates with Kendall's small-sample correction, within 0..rho_max; or give rho (0 for
+    independent values).
+    df : degrees of freedom of the t distribution, "neff-1" (default) or "n-1". On independent points of AR(1) noise
+         with rho = 0.6 and n = 20, "n-1" finds a false point somewhere on 45 % of maps at a false discovery rate of
+         5 % (0.8 points of 3000 on average; 23 % at n = 40), "neff-1" on none; without autocorrelation both keep to
+         5 %. "n-1" is the more powerful on short records, where n_eff - 1 can fall to one or two.
+    A point with fewer than min_n values, or with no variance, has p NaN and is left out of the false discovery rate.
+    Points whose persistence differs strongly (land and ocean) are better tested in separate calls."""
+    from scipy.stats import t as student
+
+    if df not in ("neff-1", "n-1"):
+        raise ValueError("df is 'neff-1' or 'n-1'")
+    y = np.moveaxis(np.asarray(x, float), axis, -1)
+    shape, y = y.shape[:-1], y.reshape(-1, y.shape[-1])
+    ok = np.isfinite(y)
+    n = ok.sum(-1)
+    use = n >= max(int(min_n), 2)
+    mean, p = np.full(n.size, np.nan), np.full(n.size, np.nan)
+    if not use.any():
+        return FieldMeanTest(mean.reshape(shape), p.reshape(shape), n.reshape(shape), float("nan"))
+    ok, k = ok[use], n[use]
+    mean[use] = m = np.where(ok, y[use], 0.0).sum(-1) / k
+    d = np.where(ok, y[use] - m[:, None], 0.0)
+    ss = (d**2).sum(-1)
+    live = ss > 0
+    if rho is None:
+        size = float(k.mean())
+        rho = 0.0
+        if live.any() and size > 3:
+            r = (d[live, 1:] * d[live, :-1]).sum(-1) / ss[live]  # d is 0 at a gap: only pairs of consecutive values
+            rho = float(np.clip((r.mean() + 1 / size) / (1 - 3 / size), 0.0, rho_max))
+    k_eff = np.maximum(k * (1 - rho) / (1 + rho), 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        stat = np.abs(m) / np.sqrt(ss / (k - 1) / k_eff)
+    dof = np.maximum((k if df == "n-1" else k_eff) - 1, 1.0)
+    p[np.flatnonzero(use)[live]] = 2 * student.sf(stat[live], dof[live])
+    return FieldMeanTest(mean.reshape(shape), p.reshape(shape), n.reshape(shape), float(rho))
 
 
 @dataclass

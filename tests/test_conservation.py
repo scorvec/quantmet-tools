@@ -115,3 +115,58 @@ def test_default_weights_unchanged():
     dlam = dphi = np.deg2rad(1.0)
     ref = np.cos(np.deg2rad(LAT))[:, None] * dlam * dphi * np.ones(len(LON))[None, :]
     np.testing.assert_array_equal(C.area_weights(LAT, LON), ref)
+
+
+def _state(seed=0):
+    rng = np.random.default_rng(seed)
+    lam, phi = np.deg2rad(LON), np.deg2rad(LAT)[:, None]
+    ps = 1e5 + 1500 * np.sin(2 * lam + 1) * np.cos(phi) + rng.normal(0, 50, (LAT.size, LON.size))
+    h = 3000 * np.exp(-(((LON - 250) / 8) ** 2) - ((LAT[:, None] - 45) / 12) ** 2)
+    return ps, h, rng.normal(0, 0.1, ps.shape)
+
+
+def test_bands_and_boxes_add_up_to_the_global_torque():
+    ps, h, tau = _state()
+    for density, total in (
+        (C.mountain_torque_density(ps, h, LON), C.mountain_torque(ps, h, LAT, LON)),
+        (C.friction_torque_density(tau, LAT), C.friction_torque(tau, LAT, LON)),
+        (C.mass_aam_density(ps, LAT), C.mass_aam(ps, LAT, LON)),
+    ):
+        assert np.isclose(C.band_integral(density, LAT, LON, [-90, -60, -30, 0, 30, 60, 90]).sum(), total, rtol=1e-9)
+        assert np.isclose(C.box_integral(density, LAT, LON, (0, 360, -90, 90)), total, rtol=1e-9)
+        west, east = (C.box_integral(density, LAT, LON, b) for b in ((300, 40, 20, 60), (40, 300, 20, 60)))
+        assert np.isclose(west + east, C.band_integral(density, LAT, LON, [20, 60])[0], rtol=1e-9)
+
+
+def test_box_over_the_prime_meridian_equals_negative_longitudes():
+    d = np.random.default_rng(1).normal(size=(3, LAT.size, LON.size))
+    a, b = (C.box_integral(d, LAT, LON, b) for b in ((-20, 30, -10, 40), (340, 30, -10, 40)))
+    assert a.shape == (3,)
+    np.testing.assert_allclose(a, b)
+
+
+def test_two_forms_of_the_mountain_torque():
+    """Equal around the globe; equal over a box only where its west and east edges lie on low ground."""
+    ps, h, _ = _state()
+    height, slope = (C.mountain_torque_density(ps, h, LON, form=f) for f in ("height", "slope"))
+    whole, box, cut = (0, 360, -90, 90), (200, 300, 0, 90), (250, 300, 0, 90)
+    t = {b: [C.box_integral(d, LAT, LON, b) for d in (height, slope)] for b in (whole, box, cut)}
+    assert np.isclose(*t[whole], rtol=1e-6)
+    assert np.isclose(*t[box], rtol=1e-3)
+    assert abs(t[cut][1] - t[cut][0]) > 10 * abs(t[cut][0])
+    # higher pressure on the west side of a range pushes it east and takes westerly momentum from the air
+    dp = np.broadcast_to(np.where(LON < 250, 1e5, 9.9e4), h.shape)
+    assert C.mountain_torque(dp, h, LAT, LON) < 0
+
+
+def test_torque_budget_closes_and_finds_a_missing_torque():
+    hours = np.array([0, 6, 12, 24, 30, 36])
+    times = np.datetime64("2020-01-01") + hours.astype("timedelta64[h]")
+    s = hours * 3600.0
+    a, b = 1e14, 3e18
+    aam = 1.5e26 + 0.5 * a * s**2 + b * s  # torque = a t + b, linear, so the trapezoid is exact
+    mtn, fric = a * s, np.full(s.size, b)
+    full = C.torque_budget(times, aam, {"mountain": mtn, "friction": fric})
+    assert np.abs(full["residual"]).max() < 1e-6 * b
+    assert full["mid"][0] == np.datetime64("2020-01-01T03:00")
+    np.testing.assert_allclose(C.torque_budget(times, aam, {"mountain": mtn})["residual"], b, rtol=1e-6)

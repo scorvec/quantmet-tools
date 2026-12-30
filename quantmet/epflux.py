@@ -66,7 +66,15 @@ from .tem import theta_p as _theta_p
 
 P_REF = 1000.0  # hPa, for potential temperature
 H_SCALE = 7000.0  # m, log-pressure scale height
-__all__ = ["EPFlux", "zonal_bandpass", "ep_flux", "ensemble_ep_flux", "charney_drazin_uc", "charney_drazin_excess"]
+__all__ = [
+    "EPFlux",
+    "zonal_bandpass",
+    "ep_flux",
+    "ensemble_ep_flux",
+    "charney_drazin_uc",
+    "charney_drazin_excess",
+    "refractive_index",
+]
 
 
 @dataclass
@@ -314,3 +322,62 @@ def charney_drazin_excess(
     out = U - charney_drazin_uc(lat, plev, th_prof, k=k, H=H)
     out = np.where((np.abs(lat) < lat_min) | (np.abs(lat) > lat_max), np.nan, out)
     return np.where((plev > p_max)[:, None], np.nan, out)
+
+
+def refractive_index(
+    U: np.ndarray,
+    lat: np.ndarray,
+    plev: np.ndarray,
+    th_prof: np.ndarray,
+    k: int = 1,
+    c: float = 0.0,
+    H: float = H_SCALE,
+    smooth_deg: float = 3.0,
+    lat_min: float = 20.0,
+    lat_max: float = 82.0,
+) -> np.ndarray:
+    """a^2 n_k^2 (dimensionless) on (..., plev, lat): the quasi-geostrophic refractive index squared for planetary
+    waves of zonal wavenumber k and phase speed c (m/s at the equator, c cos(phi) elsewhere; 0 = stationary), Matsuno
+    (1970), Andrews, Holton & Leovy (1987) eq. 5.3.4:
+
+        a^2 n^2 = a q_phi / (u - c cos phi) - k^2 / cos^2 phi - a^2 f^2 / (4 N^2 H^2)
+        q_phi   = 2 Omega cos phi - d/dphi[ d(u cos phi)/dphi / (a cos phi) ] - (a f^2 / rho) d/dz( rho u_z / N^2 )
+
+    with z = -H ln(p / 1000 hPa), rho ~ exp(-z/H) and N^2 from the (plev,) or (..., plev) reference potential
+    temperature th_prof, taken as slowly varying. Waves propagate where it is positive, turn toward larger values and
+    are evanescent where it is negative; a negative layer above a positive one can reflect them. NaN where
+    u <= c cos phi (behind the critical line), at |lat| < lat_min (QG invalid) and |lat| > lat_max.
+
+    smooth_deg : Gaussian sigma in latitude (degrees) applied to U before the second derivatives and to the index
+                 after them, with a 1-2-1 filter over levels; 0 = none. Real winds need it: the curvature terms amplify
+                 grid-scale noise. Leading axes (members, times) are never smoothed.
+    Average the winds of a period first, or read the share of members with a negative index: the mean of n^2 over
+    members is dominated by those with u near zero. See charney_drazin_excess for a ceiling that is less noisy."""
+    lat, plev = np.asarray(lat, float), np.asarray(plev, float)
+    U, th = np.asarray(U, float), np.asarray(th_prof, float)
+    latr = np.deg2rad(lat)
+    cosp = np.clip(np.cos(latr), 5e-3, None)
+    f = 2 * OMEGA * np.sin(latr)
+    z = -H * np.log(plev / P_REF)
+    N2 = np.clip(G * np.gradient(np.log(th), z, axis=-1), 5e-6, None)[..., None]
+    rho = np.exp(-z / H)[:, None]
+    sigma = smooth_deg / abs(float(np.median(np.diff(lat)))) if smooth_deg else 0.0
+    if sigma:
+        from scipy.ndimage import gaussian_filter1d
+
+        U = gaussian_filter1d(U, sigma=sigma, axis=-1, mode="nearest")
+    shear = np.gradient(np.gradient(U * cosp, latr, axis=-1) / (A_EARTH * cosp), latr, axis=-1)
+    stretch = A_EARTH * f**2 / rho * np.gradient(rho * np.gradient(U, z, axis=-2) / N2, z, axis=-2)
+    q_phi = 2 * OMEGA * cosp - shear - stretch
+    rel = U - c * cosp
+    ahead = rel > 0
+    n2 = A_EARTH * q_phi / np.where(ahead, rel, np.nan) - (k / cosp) ** 2 - (A_EARTH * f) ** 2 / (4.0 * N2 * H**2)
+    n2 = np.where((np.abs(lat) < lat_min) | (np.abs(lat) > lat_max), np.nan, n2)
+    if sigma:
+        n2 = _nan_smooth_lat(n2, sigma)
+        ok = np.isfinite(n2)
+        pad = [(0, 0)] * (n2.ndim - 2) + [(1, 1), (0, 0)]
+        val, wt = (np.pad(q, pad, mode="edge") for q in (np.where(ok, n2, 0.0), ok.astype(float)))
+        num, den = (q[..., :-2, :] + 2 * q[..., 1:-1, :] + q[..., 2:, :] for q in (val, wt))
+        n2 = np.where(ok, num / np.where(ok, den, 1.0), np.nan)
+    return n2

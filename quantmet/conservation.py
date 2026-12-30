@@ -32,7 +32,9 @@ Formulas (g = 9.80665, a = 6.371e6, Omega = 7.292115e-5):
                                                                             westerly AAM to the atmosphere)
   friction torque       T_f = -a^3 sum tau_x cos^2(phi) dlam dphi         (tau_x: surface stress ON the surface, i.e.
                                                                             the same sign as the wind)
-Hemispheric splits give the equator row half to each hemisphere, so NH + SH = global exactly.
+Hemispheric splits give the equator row half to each hemisphere, so NH + SH = global exactly. The *_density functions
+give each integrand per unit area, for maps and for sums over latitude bands (band_integral) and boxes (box_integral);
+torque_budget sets the change of angular momentum against the torques.
 
 References: Trenberth & Smith (2005, J. Climate) on dry mass; Trenberth (1997, J. Climate 10) and Peixoto & Oort
 (1992, ch. 13) on column energy; Egger, Weickmann & Hoinka (2007, Rev. Geophys.) on AAM and torques.
@@ -41,6 +43,8 @@ Requires: numpy only.
 """
 
 from __future__ import annotations
+
+from itertools import pairwise
 
 import numpy as np
 
@@ -62,6 +66,13 @@ __all__ = [
     "mass_aam",
     "mountain_torque",
     "friction_torque",
+    "relative_aam_density",
+    "mass_aam_density",
+    "mountain_torque_density",
+    "friction_torque_density",
+    "band_integral",
+    "box_integral",
+    "torque_budget",
 ]
 
 
@@ -179,33 +190,136 @@ def column_energy(t, phi, q, p_pa, ps, u=None, v=None, top_pa: float = 0.0, phis
     return out
 
 
+def relative_aam_density(u, p_pa, ps, lat) -> np.ndarray:
+    """Relative angular momentum per unit area (kg/s; (lat, lon)): a cos(phi) int u dp / g over the column down to ps.
+    u (lev, lat, lon) in m/s, p_pa and ps in Pa."""
+    lat = np.asarray(lat, float)
+    uint = (np.asarray(u, float) * layer_thickness(p_pa, ps)).sum(0)  # Pa m/s
+    return A_EARTH / G * uint * np.cos(np.deg2rad(lat))[:, None]
+
+
+def mass_aam_density(ps, lat) -> np.ndarray:
+    """Angular momentum of the column's solid-body rotation with the Earth, per unit area (kg/s; (lat, lon))."""
+    lat = np.asarray(lat, float)
+    return OMEGA * A_EARTH**2 / G * np.asarray(ps, float) * np.cos(np.deg2rad(lat))[:, None] ** 2
+
+
+def mountain_torque_density(ps, h, lon, form: str = "height") -> np.ndarray:
+    """Mountain torque per unit area (N/m; (lat, lon)), + = westerly momentum to the atmosphere; h the surface height
+    (m), periodic centred differences along the array's longitude direction.
+
+    form "height" : h dp_s/dlam  (what mountain_torque sums)
+         "slope"  : -p_s dh/dlam, the pressure on each slope
+    Around a latitude circle the two sums are identical (summation by parts). Over a box they differ by the h p_s of
+    its western and eastern edges, so a box should reach low ground on both sides. A map of "slope" is a pair of large
+    opposite values on every range, of which the torque is the small difference; "height" shows the net."""
+    lon, ps, h = np.asarray(lon, float), np.asarray(ps, float), np.asarray(h, float)
+    dlam = np.deg2rad(abs(lon[1] - lon[0])) * np.sign(lon[1] - lon[0])
+
+    def ddlam(q):
+        return (np.roll(q, -1, axis=-1) - np.roll(q, 1, axis=-1)) / (2 * dlam)
+
+    if form == "height":
+        return h * ddlam(ps)
+    if form == "slope":
+        return -ps * ddlam(h)
+    raise ValueError("form is 'height' or 'slope'")
+
+
+def friction_torque_density(tau_x, lat) -> np.ndarray:
+    """Friction torque per unit area (N/m; (lat, lon)): -a cos(phi) tau_x, tau_x the eastward surface stress (N/m2) with
+    the sign of the wind. The stress of unresolved gravity waves takes the same form."""
+    return -A_EARTH * np.asarray(tau_x, float) * np.cos(np.deg2rad(np.asarray(lat, float)))[:, None]
+
+
 def relative_aam(u, p_pa, ps, lat, lon, hemispheres: bool = False, lat_bounds=None):
     """M_r (kg m2/s) from zonal wind u (lev, lat, lon) on p_pa (Pa), surface pressure ps (Pa)."""
-    lat = np.asarray(lat, float)
-    uint = (np.asarray(u, float) * layer_thickness(p_pa, ps)).sum(0)  # (lat, lon), Pa m/s
-    f = (A_EARTH**3 / G) * uint * np.cos(np.deg2rad(lat))[:, None]
-    return global_integral(f, lat, lon, hemispheres, lat_bounds)
+    return global_integral(A_EARTH**2 * relative_aam_density(u, p_pa, ps, lat), lat, lon, hemispheres, lat_bounds)
 
 
 def mass_aam(ps, lat, lon, hemispheres: bool = False, lat_bounds=None):
     """M_O (kg m2/s): the angular momentum of the atmosphere's solid-body rotation with the Earth."""
-    lat = np.asarray(lat, float)
-    f = (OMEGA * A_EARTH**4 / G) * np.asarray(ps, float) * np.cos(np.deg2rad(lat))[:, None] ** 2
-    return global_integral(f, lat, lon, hemispheres, lat_bounds)
+    return global_integral(A_EARTH**2 * mass_aam_density(ps, lat), lat, lon, hemispheres, lat_bounds)
 
 
 def mountain_torque(ps, h, lat, lon, hemispheres: bool = False, lat_bounds=None):
     """T_m (N m) = a^2 sum h dp_s/dlam cos(phi) dlam dphi; h surface height (m); periodic centred dlam that follows
     the array's longitude direction."""
-    lon = np.asarray(lon, float)
-    ps = np.asarray(ps, float)
-    dlam = np.deg2rad(abs(lon[1] - lon[0]))
-    dpd = (np.roll(ps, -1, axis=-1) - np.roll(ps, 1, axis=-1)) / (2 * dlam) * np.sign(lon[1] - lon[0])
-    return global_integral(A_EARTH**2 * np.asarray(h, float) * dpd, lat, lon, hemispheres, lat_bounds)
+    return global_integral(A_EARTH**2 * mountain_torque_density(ps, h, lon), lat, lon, hemispheres, lat_bounds)
 
 
 def friction_torque(tau_x, lat, lon, hemispheres: bool = False, lat_bounds=None):
     """T_f (N m) = -a^3 sum tau_x cos^2(phi) dlam dphi; tau_x eastward surface stress (N/m2), same sign as the wind."""
-    lat = np.asarray(lat, float)
-    f = -(A_EARTH**3) * np.asarray(tau_x, float) * np.cos(np.deg2rad(lat))[:, None]
-    return global_integral(f, lat, lon, hemispheres, lat_bounds)
+    return global_integral(A_EARTH**2 * friction_torque_density(tau_x, lat), lat, lon, hemispheres, lat_bounds)
+
+
+def _share(x, lo, hi, first, last):
+    """1 inside (lo, hi), 1/2 on an edge (1 where nothing lies beyond it: first for lo, last for hi), 0 outside."""
+    w = ((x > lo) & (x < hi)).astype(float)
+    w[np.isclose(x, lo)] = 1.0 if first else 0.5
+    w[np.isclose(x, hi)] = 1.0 if last else 0.5
+    return w
+
+
+def band_integral(density, lat, lon, edges, lat_bounds=None) -> np.ndarray:
+    """Area integral of a density (per m2; (..., lat, lon)) over the latitude bands between consecutive edges (degrees,
+    ascending): (..., nband). A row on an edge counts half to each side, so bands that run from pole to pole add up
+    to the global integral. Angular momentum or torque by latitude, from the densities above."""
+    lat, edges = np.asarray(lat, float), np.asarray(edges, float)
+    if edges.ndim != 1 or edges.size < 2 or (np.diff(edges) <= 0).any():
+        raise ValueError("edges ascend")
+    w = np.stack([_share(lat, s, n, s <= -90, n >= 90) for s, n in pairwise(edges)])
+    rows = (np.asarray(density, float) * area_weights(lat, lon, lat_bounds)).sum(-1) * A_EARTH**2
+    return rows @ w.T
+
+
+def box_integral(density, lat, lon, box, lat_bounds=None):
+    """Area integral of a density (per m2; (..., lat, lon)) over box = (lon0, lon1, lat0, lat1), degrees, eastward from
+    lon0 to lon1 (it may cross the prime meridian; 0, 360 = every longitude). Points on an edge count half, so boxes
+    that share an edge add up; a pole counts whole. The torque of one mountain range, say. For the mountain torque see
+    the note on boxes in mountain_torque_density."""
+    lat, lon = np.asarray(lat, float), np.asarray(lon, float)
+    lon0, lon1, lat0, lat1 = map(float, box)
+    if lat1 <= lat0:
+        raise ValueError("box is (lon0, lon1, lat0, lat1) with lat0 < lat1")
+    wy = _share(lat, lat0, lat1, lat0 <= -90, lat1 >= 90)
+    width = lon1 - lon0
+    if width >= 360:
+        wx = np.ones(lon.size)
+    else:
+        width %= 360.0
+        off = (lon - lon0) % 360.0
+        off = np.where(np.isclose(off, 360.0), 0.0, off)
+        wx = _share(off, 0.0, width, False, False)
+    w = area_weights(lat, lon, lat_bounds) * wy[:, None] * wx
+    return (np.asarray(density, float) * w).sum((-2, -1)) * A_EARTH**2
+
+
+def torque_budget(times, aam, torques: dict) -> dict:
+    """Does the angular momentum change by what the torques supply? dM/dt against their sum over each interval.
+
+    times   : datetime64-like, (n,), ascending; gaps are fine, an interval is as long as it is
+    aam     : (n, ...) total angular momentum (kg m2/s), relative PLUS mass: the torques change the sum of the two
+    torques : {name: (n, ...) N m, + = westerly momentum to the atmosphere}: mountain, friction, gravity-wave drag
+    Returns N m per interval, (n - 1, ...): "tendency", each torque's trapezoidal mean, "total" (their sum) and
+    "residual" = tendency - total, with "mid" the interval midpoints. For the whole globe the residual is the error of
+    the data, of the sampling and of any torque left out; for a band or a hemisphere it also holds the transport
+    through its edges. Torques sampled twice a day alias the semidiurnal pressure tide: use at least four a day."""
+    t = np.asarray(times, dtype="datetime64[ms]")
+    m = np.asarray(aam, float)
+    if t.ndim != 1 or t.size < 2 or m.shape[0] != t.size:
+        raise ValueError("one angular momentum per time, two or more")
+    dt = np.diff(t).astype(np.int64) / 1e3
+    if (dt <= 0).any():
+        raise ValueError("times ascend")
+    out = {"mid": t[:-1] + np.diff(t) // 2, "tendency": np.diff(m, axis=0) / dt.reshape((-1,) + (1,) * (m.ndim - 1))}
+    total = np.zeros_like(out["tendency"])
+    for name, torque in torques.items():
+        if name in ("mid", "tendency", "total", "residual"):
+            raise ValueError(f"a torque cannot be called {name!r}")
+        q = np.asarray(torque, float)
+        if q.shape != m.shape:
+            raise ValueError(f"{name}: one value per angular momentum")
+        out[name] = 0.5 * (q[1:] + q[:-1])
+        total = total + out[name]
+    return out | {"total": total, "residual": out["tendency"] - total}

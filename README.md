@@ -53,7 +53,9 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | Module | What it computes |
 |---|---|
 | `tem` | transformed-Eulerian-mean diagnostics: residual circulation, E–P flux and divergence by wavenumber, downward control, eddy heat flux |
-| `epflux` | quasi-geostrophic E–P flux with a per-member ensemble path; Charney–Drazin propagation ceiling |
+| `epflux` | quasi-geostrophic E–P flux with a per-member ensemble path; Charney–Drazin propagation ceiling, refractive index |
+| `eliassen` | the circulation that waves or heating drive in a balanced vortex, and the wind and temperature changes left over |
+| `overturning` | Hadley cells (strength, core, edges) and the Walker circulation (strength, rising longitude) from mass streamfunctions |
 | `waf` | Takaya–Nakamura wave-activity flux per ensemble member |
 | `pv` | Ertel PV on pressure levels (global, regional, rotated-pole or map-projected grids), the dynamic tropopause, PV on isentropes |
 | `packets` | Rossby wave-packet envelope and latitude-band means |
@@ -68,13 +70,14 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `tc` | ECMWF cyclone-track BUFR decoding, recurvature, outflow–jet interaction, Hart phase space |
 | `tc_detect` | closed-circulation cyclone candidates from sea-level pressure |
 | `ensemble` | ensemble sensitivity and member-group composites with FDR masking |
-| `conservation` | global dry-air mass, column water and energy, angular momentum and its torques |
+| `conservation` | global dry-air mass, column water and energy, angular momentum and its torques: totals, maps, latitude bands, single mountain ranges, and the budget |
+| `earth_rotation` | length of day from angular momentum and from UT1, with the zonal Earth tides removed |
 | `grid` | box means with longitude wrap, polar-cap means, cos-latitude or exact cell-area weights |
 | `dct_spectra` | kinetic-energy spectra on limited-area grids, spectral slope, effective resolution |
-| `stats` | Benjamini–Hochberg FDR and its cut, Prais–Winsten regression, variance inflation, AR(1) effective sample size and t-tests, event (cluster) bootstrap, block bootstrap, sign and Welch–Satterthwaite tests, partial-correlation tests |
+| `stats` | Benjamini–Hochberg FDR and its cut, Prais–Winsten regression, variance inflation, AR(1) effective sample size and t-tests, a mean test for whole maps, event (cluster) bootstrap, block bootstrap, sign and Welch–Satterthwaite tests, partial-correlation tests |
 | `verify` | CRPS (ensemble, fair, Gaussian), ranked probability score, ensemble-mean error at any ensemble size, rank histograms, Brier decomposition, Diebold–Mariano test, block-bootstrap skill scores, strict pairing |
 | `thermo` | moist thermodynamics: vapour pressure, humidity conversions, θ and θ<sub>e</sub> variants, wet bulb, LCL, column integrals, heat index, wind chill |
-| `degdays` | degree days: midpoint and integral conventions, weighted aggregation, local days, balance-point fit; 366-slot and no-leap day of year, harmonic seasonal cycles |
+| `degdays` | degree days: midpoint and integral conventions, weighted aggregation, local days, balance-point fit; 366-slot and no-leap day of year, harmonic seasonal cycles, also from monthly means |
 | `constants` | the SI constants `thermo` uses |
 
 ## Develop

@@ -70,6 +70,7 @@ __all__ = [
     "sel_doy",
     "harmonic_design",
     "fit_harmonics",
+    "fit_month_means",
     "HarmonicFit",
     "fit_balance_points",
     "BalancePoints",
@@ -426,6 +427,34 @@ def fit_harmonics(y, dates, nh: int = 3, calendar: str = "366", trend: bool = Fa
         cols = np.flatnonzero(inv.ravel() == g)
         coef[:, cols] = np.linalg.lstsq(X[rows], Y[np.ix_(rows, cols)], rcond=None)[0]
     return HarmonicFit(coef.reshape((k, *shape)), int(nh), calendar, bool(trend), str(t0), ok.sum(0).reshape(shape))
+
+
+def fit_month_means(month_means, nh: int = 3, calendar: str = "noleap") -> HarmonicFit:
+    """A smooth daily cycle from twelve monthly means (12, ...), January first: the mean and nh harmonics whose average
+    over each month's DAYS comes closest to that month's mean (least squares; nh <= 5). A daily normal from a
+    monthly archive. Interpolating between the monthly values placed at mid-month instead flattens the cycle, since
+    a month's mean is not its mid-month value: the summer peak and the winter trough both come out too weak.
+    calendar "noleap" or "366" (see harmonic_design). NaN where any month is missing. The result's evaluate(dates)
+    gives the day's normal."""
+    nh = int(nh)
+    if not 0 <= nh <= 5:
+        raise ValueError("nh is 0 to 5: twelve means carry no more")
+    if calendar not in ("noleap", "366"):
+        raise ValueError("calendar is 'noleap' or '366'")
+    y = np.asarray(month_means, float)
+    if y.shape[0] != 12:
+        raise ValueError("twelve monthly means on the first axis")
+    year = 2001 if calendar == "noleap" else 2000
+    days = np.arange(f"{year}-01-01", f"{year + 1}-01-01", dtype="datetime64[D]")
+    month = days.astype("datetime64[M]").astype(int) % 12
+    daily = harmonic_design(days, nh, calendar)
+    X = np.stack([daily[month == i].mean(0) for i in range(12)])
+    flat = y.reshape(12, -1)
+    ok = np.isfinite(flat).all(0)
+    coef = np.full((X.shape[1], flat.shape[1]), np.nan)
+    coef[:, ok] = np.linalg.lstsq(X, flat[:, ok], rcond=None)[0]
+    n = np.isfinite(flat).sum(0).reshape(y.shape[1:])
+    return HarmonicFit(coef.reshape((X.shape[1], *y.shape[1:])), nh, calendar, False, _T0, n)
 
 
 # --------------------------------------------------------------------------

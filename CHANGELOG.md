@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (0.6.0)
+
+### Added
+
+- **`quantmet.eliassen`** (new): `secondary_circulation`, the overturning that keeps a zonal-mean vortex in thermal wind
+  balance while a zonal force (E-P flux divergence, gravity-wave drag) or a heating acts on it, with the wind and
+  temperature tendencies that remain. Downward control is its steady limit. `taper_to_poles` completes a masked force.
+- **`quantmet.overturning`** (new): meridional and Walker mass streamfunctions; `hadley_cells` finds the two cells on
+  either side of the rising branch (strength, core, edges) without mistaking a Ferrel cell for one; `walker_index` and
+  `walker_ascent_lon`.
+- **`quantmet.earth_rotation`** (new): `aam_to_lod`, the length-of-day change of an angular momentum change;
+  `length_of_day` from daily UT1-UTC; `zonal_tides`, the IERS 2010 zonal tide model.
+- **`quantmet.epflux.refractive_index`**: the quasi-geostrophic refractive index squared of planetary waves.
+- **`quantmet.conservation`**: angular momentum and torques per unit area (`relative_aam_density`, `mass_aam_density`,
+  `mountain_torque_density`, `friction_torque_density`), their sums over latitude bands (`band_integral`) and boxes
+  such as one mountain range (`box_integral`), and `torque_budget`, the change of angular momentum against the torques.
+- **`quantmet.stats.field_mean_test`**: t-tests of the time mean at every point of a map, with one lag-1 autocorrelation
+  pooled over the field and the false discovery rate.
+- **`quantmet.degdays.fit_month_means`**: a smooth daily cycle whose monthly averages match twelve monthly means.
+
 ## 0.5.0 — 2026-12-30
 
 ### Added

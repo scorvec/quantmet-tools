@@ -69,6 +69,8 @@ nav:
       - Dynamics:
           - quantmet.tem: api/tem.md
           - quantmet.epflux: api/epflux.md
+          - quantmet.eliassen: api/eliassen.md
+          - quantmet.overturning: api/overturning.md
           - quantmet.waf: api/waf.md
           - quantmet.pv: api/pv.md
           - quantmet.packets: api/packets.md
@@ -93,6 +95,7 @@ nav:
           - quantmet.degdays: api/degdays.md
       - Budgets and spectra:
           - quantmet.conservation: api/conservation.md
+          - quantmet.earth_rotation: api/earth_rotation.md
           - quantmet.dct_spectra: api/dct_spectra.md
       - Grids:
           - quantmet.grid: api/grid.md

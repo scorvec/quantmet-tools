@@ -314,3 +314,51 @@ def test_sign_test_and_threshold():
 
 def test_auc_one_class_is_nan():
     assert np.isnan(S.auc([0.1, 0.5, 0.9], [1, 1, 1])) and np.isnan(S.auc([0.1, 0.5], [0, 0]))
+
+
+def _ar1_maps(rng, n, points, rho):
+    e = rng.normal(size=(n, points))
+    x = np.empty_like(e)
+    x[0] = e[0]
+    for i in range(1, n):
+        x[i] = rho * x[i - 1] + np.sqrt(1 - rho**2) * e[i]
+    return x
+
+
+def test_field_mean_test_equals_the_t_test_without_autocorrelation():
+    from scipy.stats import ttest_1samp
+
+    x = np.random.default_rng(3).normal(0.2, 1, (25, 4, 6))
+    r = S.field_mean_test(x, rho=0.0)
+    np.testing.assert_allclose(r.p, ttest_1samp(x, 0.0).pvalue)
+    np.testing.assert_allclose(r.mean, x.mean(0))
+    np.testing.assert_allclose(S.field_mean_test(np.moveaxis(x, 0, -1), axis=-1, rho=0.0).p, r.p)
+
+
+def test_field_mean_test_holds_its_level_on_persistent_noise():
+    rng = np.random.default_rng(4)
+    x = _ar1_maps(rng, 40, 6000, 0.6)
+    r = S.field_mean_test(x)
+    assert abs(r.rho - 0.6) < 0.06
+    assert (r.p < 0.05).mean() < 0.06
+    assert (S.field_mean_test(x, df="n-1").p <= r.p).all()
+    assert (S.field_mean_test(x, rho=0.0).p < 0.05).mean() > 0.25  # what ignoring the persistence costs
+    assert not r.significant(0.05).any()
+    x[:, :300] += 2.0
+    sig = S.field_mean_test(x).significant(0.05)
+    assert sig[:300].mean() > 0.9
+    assert sig[300:].mean() < 0.01
+
+
+def test_field_mean_test_gaps_short_and_constant_series():
+    x = np.random.default_rng(5).normal(1, 1, (30, 4))
+    x[5:, 1] = np.nan
+    x[:, 2] = 3.0
+    x[7, 0] = np.nan
+    r = S.field_mean_test(x)
+    assert list(r.n) == [29, 5, 30, 30]
+    assert np.isfinite(r.p[[0, 3]]).all()
+    assert np.isnan(r.p[[1, 2]]).all()
+    assert np.isnan(r.mean[1])
+    assert r.mean[2] == 3.0
+    assert np.isnan(S.field_mean_test(np.full((20, 3), np.nan)).p).all()

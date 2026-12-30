@@ -182,3 +182,32 @@ def test_ensemble_below_ground_share_uses_the_members_that_have_psfc():
         r = ensemble_ep_flux(members, lat, plev)
         np.testing.assert_array_equal(r.below, below_ground_share(ps, plev))
     assert ensemble_ep_flux([(u, v, t)] * 2, lat, plev).below is None
+
+
+def test_refractive_index_of_solid_body_rotation():
+    """u = U0 cos(phi), constant N^2: q_phi = 2 (Omega + U0/a) cos(phi), so a^2 n^2 has a closed form."""
+    lat, plev, u0 = np.arange(-90, 90.1, 0.5), np.geomspace(1, 300, 50), 40.0
+    phi, a, om = np.deg2rad(lat), epflux.A_EARTH, epflux.OMEGA
+    u = np.broadcast_to(u0 * np.cos(phi), (plev.size, lat.size))
+    for k, c in ((1, 0.0), (2, 10.0)):
+        got = epflux.refractive_index(u, lat, plev, _theta_profile(plev), k=k, c=c, smooth_deg=0)
+        with np.errstate(divide="ignore"):
+            exact = (
+                2 * a * (om + u0 / a) / (u0 - c)
+                - (k / np.cos(phi)) ** 2
+                - (a * 2 * om * np.sin(phi)) ** 2 / (4 * 4e-4 * 7000.0**2)
+            )
+        use = (np.abs(lat) >= 20) & (np.abs(lat) <= 82)
+        np.testing.assert_allclose(got[2:-2][:, use], np.broadcast_to(exact[use], got[2:-2][:, use].shape), atol=0.1)
+        assert np.isnan(got[:, ~use]).all()
+
+
+def test_refractive_index_critical_line_and_member_axis():
+    lat, plev = np.arange(-89.5, 90, 0.5), np.geomspace(1, 500, 30)
+    th = _theta_profile(plev)
+    m = np.stack([_jet(lat, plev, a) - 5.0 for a in (20.0, 60.0)])
+    n2 = epflux.refractive_index(m, lat, plev, th)
+    for i in range(2):
+        np.testing.assert_allclose(n2[i], epflux.refractive_index(m[i], lat, plev, th))
+    assert np.isnan(n2[0][:, np.abs(lat - 30) < 3]).all()  # easterly there
+    assert np.isfinite(n2[1][10, np.abs(lat - 60) < 3]).all()

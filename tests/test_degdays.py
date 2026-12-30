@@ -307,3 +307,21 @@ def test_balance_point_fit_recovers_hinges():
     y3 = y.copy()
     y3[:5] = np.nan
     assert D.fit_balance_points(t, y3, X=X).n == n - 5
+
+
+def test_fit_month_means_recovers_the_daily_cycle():
+    days = np.arange("2001-01-01", "2002-01-01", dtype="datetime64[D]")
+    month = days.astype("datetime64[M]").astype(int) % 12
+    s = 2 * np.pi * np.arange(365) / 365
+    daily = np.stack([10 - 12 * np.cos(s - 0.3) + 2 * np.sin(2 * s), np.full(365, 4.0), np.full(365, np.nan)], 1)
+    means = np.stack([daily[month == i].mean(0) for i in range(12)])
+    fit = D.fit_month_means(means)
+    np.testing.assert_allclose(fit.evaluate(days)[:, :2], daily[:, :2], atol=1e-9)
+    assert np.isnan(fit.evaluate(days)[:, 2]).all()
+    middle = np.array([np.flatnonzero(month == i).mean() for i in range(12)])
+    interpolated = np.interp(np.arange(365), middle, means[:, 0])
+    assert interpolated.max() < daily[:, 0].max() - 0.1  # mid-month interpolation flattens the peak
+    leap = fit.evaluate(np.array(["2024-02-28", "2024-02-29"], "datetime64[D]"))[:, 0]
+    assert leap[0] == leap[1]
+    with pytest.raises(ValueError, match="nh"):
+        D.fit_month_means(means, nh=6)

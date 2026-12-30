@@ -154,6 +154,53 @@ C.relative_aam(u, p_pa, ps, lat, lon, hemispheres=True)
 C.mountain_torque(ps, orography_m, lat, lon)
 ```
 
+**Which mountains, and does the budget close?**
+
+```python
+density = C.mountain_torque_density(ps, orography_m, lon)  # N/m, a map
+rockies = C.box_integral(density, lat, lon, (232, 258, 30, 62)) / 1e18  # Hadley (1e18 N m)
+by_band = C.band_integral(density, lat, lon, [-90, -60, -30, 0, 30, 60, 90])  # adds up to the global torque
+b = C.torque_budget(times, m_rel + m_mass, {"mountain": tm, "friction": tf, "gravity waves": tg})
+b["residual"]  # what the torques do not explain
+```
+
+**Length of day**, from the winds and as measured:
+
+```python
+from quantmet import earth_rotation as E
+
+E.aam_to_lod(m_rel - m_rel.mean(), m_mass - m_mass.mean())  # ms
+E.length_of_day(mjd, ut1_utc)  # ms, zonal tides and leap seconds removed
+```
+
+**What the waves do to the vortex** (the circulation takes up part of their force and warms the pole):
+
+```python
+from quantmet.eliassen import secondary_circulation, taper_to_poles
+
+ep = ep_flux(u, v, t, lat, plev, kmax=3)
+r = secondary_circulation(tbar, lat, plev, taper_to_poles(ep.force, lat) / 86400)
+r.du_dt * 86400, r.dt_dt * 86400  # m/s and K per day, in thermal wind balance
+```
+
+**Hadley cells**:
+
+```python
+from quantmet import overturning as O
+
+psi = O.meridional_streamfunction(vbar, lat, plev)  # kg/s
+cells = O.hadley_cells(psi, lat, plev)  # cells["nh"].strength, .lat, .south, .north
+```
+
+**Is a map of mean differences real?**
+
+```python
+from quantmet.stats import field_mean_test
+
+test = field_mean_test(error_a - error_b)  # (time, lat, lon)
+test.mean, test.significant(0.05)  # false discovery rate 5 %
+```
+
 **Ensemble TC tracking building block**:
 
 ```python
