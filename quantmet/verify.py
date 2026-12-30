@@ -39,7 +39,7 @@ References: Gneiting & Raftery (2007, J. Amer. Stat. Assoc. 102, 359-378); Hersb
 559-570); Ferro (2014, Q. J. R. Meteorol. Soc. 140, 1917-1923); Gneiting, Raftery, Westveld & Goldman (2005, Mon.
 Wea. Rev. 133, 1098-1118); Epstein (1969, J. Appl. Meteor. 8, 985-987); Murphy (1971, J. Appl. Meteor. 10,
 155-156); Hamill (2001, Mon. Wea. Rev. 129, 550-560); Murphy (1973, J. Appl. Meteor. 12, 595-600);
-Stephenson, Coelho & Jolliffe (2008, Wea. Forecasting 23, 752-757); Diebold & Mariano (1995, J. Bus. Econ. Stat. 13,
+Leutbecher (2009, Diagnosis of ensemble forecasting systems, ECMWF Seminar); Stephenson, Coelho & Jolliffe (2008, Wea. Forecasting 23, 752-757); Diebold & Mariano (1995, J. Bus. Econ. Stat. 13,
 253-263); Harvey, Leybourne & Newbold (1997, Int. J. Forecasting 13, 281-291); Newey & West (1987, Econometrica 55,
 703-708); Andrews (1991, Econometrica 59, 817-858); Andrews & Monahan (1992, Econometrica 60, 953-966).
 
@@ -57,6 +57,7 @@ __all__ = [
     "crps_fair",
     "crps_gaussian",
     "rps",
+    "mean_se",
     "ranks",
     "rank_histogram",
     "pit",
@@ -186,6 +187,25 @@ def rps(probs, obs_category, axis: int = -1):
     O = (np.arange(K) >= oc[..., None]).astype(float)  # cumulative observed: 0 below the category, 1 from it on
     out = np.sum((np.cumsum(p, -1) - O) ** 2, -1)
     return np.where(valid & np.isfinite(p).all(-1), out, np.nan)
+
+
+def mean_se(ens, obs, axis: int = -1, members: float | None = None):
+    """Squared error of the ensemble mean, as an ensemble of another size would have it (Leutbecher 2009).
+
+    The mean of m exchangeable members misses the truth by sigma^2 / m more than the mean of infinitely many, sigma^2
+    the members' variance. The expected error for `members` of them is
+
+        (mean - y)^2 - s^2 (1/m - 1/members),   s^2 the sample variance (m - 1),
+
+    `members` None: infinitely many. Average it over cases before use: one case can be negative, and only the mean is
+    unbiased. Use it to compare ensembles of different size, or a small reforecast with the larger live ensemble; a
+    skill score of a 2-member mean is otherwise 0.5 too low where there is no skill. NaN where a member or the
+    observation is not finite, or with one member."""
+    x = np.moveaxis(np.asarray(ens, float), axis, -1)
+    m = x.shape[-1]
+    if m < 2:
+        return np.full(np.broadcast_shapes(x.shape[:-1], np.shape(obs)), np.nan)
+    return (x.mean(-1) - np.asarray(obs, float)) ** 2 - x.var(-1, ddof=1) * (1 / m - (1 / members if members else 0.0))
 
 
 # --------------------------------------------------------------------------

@@ -61,6 +61,8 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `gill` | steady Gill response to tropical heating from SST or rainfall |
 | `qbo` | the QBO zero-wind line |
 | `strat` | major sudden stratospheric warmings by the Charlton–Polvani rule (separation, final warming, end of record) |
+| `turbulence` | clear-air turbulence indices: shear, stability, imbalance and breaking mountain waves |
+| `mountain_wave` | steady linear mountain waves over a profile of wind and stability (Taylor–Goldstein) |
 | `wk_filter` | Wheeler–Kiladis space-time filtering of equatorial waves |
 | `mjo` | RMM-style projection onto caller-supplied EOFs, Wheeler–Hendon phases |
 | `tc` | ECMWF cyclone-track BUFR decoding, recurvature, outflow–jet interaction, Hart phase space |
@@ -70,7 +72,7 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `grid` | box means with longitude wrap, polar-cap means, cos-latitude or exact cell-area weights |
 | `dct_spectra` | kinetic-energy spectra on limited-area grids, spectral slope, effective resolution |
 | `stats` | Benjamini–Hochberg FDR and its cut, Prais–Winsten regression, variance inflation, AR(1) effective sample size and t-tests, event (cluster) bootstrap, block bootstrap, sign and Welch–Satterthwaite tests, partial-correlation tests |
-| `verify` | CRPS (ensemble, fair, Gaussian), ranked probability score, rank histograms, Brier decomposition, Diebold–Mariano test, block-bootstrap skill scores, strict pairing |
+| `verify` | CRPS (ensemble, fair, Gaussian), ranked probability score, ensemble-mean error at any ensemble size, rank histograms, Brier decomposition, Diebold–Mariano test, block-bootstrap skill scores, strict pairing |
 | `thermo` | moist thermodynamics: vapour pressure, humidity conversions, θ and θ<sub>e</sub> variants, wet bulb, LCL, column integrals, heat index, wind chill |
 | `degdays` | degree days: midpoint and integral conventions, weighted aggregation, local days, balance-point fit; 366-slot and no-leap day of year, harmonic seasonal cycles |
 | `constants` | the SI constants `thermo` uses |

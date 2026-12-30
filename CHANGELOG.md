@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-12-30
+
+### Added
+
+- **`quantmet.turbulence`** (new): `cat_indices`, clear-air turbulence indices in the layers between a model's pressure
+  levels - vertical shear, deformation, TI1 and TI2, the Richardson number, shear production less stratification loss,
+  Brown's index, the divergence-tendency (Ellrod-Knox) indices, the nonlinear balance residual, frontogenesis, the
+  Lighthill-Ford source and the turbulent energy its waves release, and the steepness of waves launched by the terrain.
+  `wave_steepness`, `terrain_height` and `roughness` are its parts.
+- **`quantmet.mountain_wave`** (new): steady linear mountain waves over any profile of wind, stability and density (the
+  Taylor-Goldstein equation, layer by layer), with the Scorer parameter; checked against Queney's closed form.
+- **`quantmet.verify.mean_se`**: the squared error of an ensemble mean as an ensemble of another size would have it, for
+  comparing ensembles of different size or scoring a small reforecast for a larger live ensemble.
+
 ## 0.4.6 — 2026-12-05
 
 ### Fixed

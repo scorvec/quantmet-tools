@@ -76,6 +76,8 @@ nav:
           - quantmet.gill: api/gill.md
           - quantmet.qbo: api/qbo.md
           - quantmet.strat: api/strat.md
+          - quantmet.turbulence: api/turbulence.md
+          - quantmet.mountain_wave: api/mountain_wave.md
       - Tropical waves and cyclones:
           - quantmet.wk_filter: api/wk_filter.md
           - quantmet.mjo: api/mjo.md

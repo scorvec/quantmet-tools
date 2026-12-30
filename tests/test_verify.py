@@ -326,3 +326,25 @@ def test_skill_bootstrap():
     assert w10 > 2 * w1
     with pytest.raises(ValueError):
         V.skill_bootstrap([1.0, np.nan], [1.0, 1.0])
+
+
+# --------------------------------------------------------------------------
+# 0.5.0: the ensemble mean's error at another ensemble size
+# --------------------------------------------------------------------------
+def test_mean_se_does_not_depend_on_the_members_held():
+    rng = np.random.default_rng(3)
+    n = 200_000
+    signal = rng.normal(size=n)
+    y = signal + rng.normal(size=n)  # a reliable ensemble about the signal: the infinite mean misses by 1
+    small, large = (signal[:, None] + rng.normal(size=(n, m)) for m in (2, 20))
+    assert np.mean((small.mean(-1) - y) ** 2) == pytest.approx(1.5, abs=0.02)
+    assert V.mean_se(small, y).mean() == pytest.approx(1.0, abs=0.02)
+    assert V.mean_se(small, y, members=20).mean() == pytest.approx(1.05, abs=0.02)
+    assert np.allclose(V.mean_se(large, y, members=20), (large.mean(-1) - y) ** 2)
+    assert V.mean_se(small.T, y, axis=0).mean() == pytest.approx(1.0, abs=0.02)
+
+
+def test_mean_se_needs_two_finite_members():
+    assert np.isnan(V.mean_se([[1.0]], [0.0])).all()
+    got = V.mean_se([[1.0, np.nan], [1.0, 3.0]], [0.0, np.nan])
+    assert np.isnan(got).all()
