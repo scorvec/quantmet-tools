@@ -89,6 +89,8 @@ __all__ = [
     "tem_terms",
     "residual_streamfunction",
     "residual_velocities",
+    "cap_omega",
+    "log_pressure_w",
     "downward_control",
     "fill_tropics",
     "upwelling_w",
@@ -304,6 +306,54 @@ def residual_velocities(psi, lat, plev):
     vstar = G / (2 * np.pi * A_EARTH * cc) * np.gradient(psi, p, axis=-2)
     omstar = -G / (2 * np.pi * A_EARTH**2 * cc) * np.gradient(psi, phi, axis=-1)
     return vstar, omstar
+
+
+def log_pressure_w(omega, plev, H: float = H_SCALE):
+    """Vertical velocity w = -H omega / p (m/s, > 0 up) in log-pressure height, from omega (Pa/s) with the level axis
+    last or, for (..., plev, lat), second to last when the last does not match plev."""
+    om, p = np.asarray(omega, float), np.asarray(plev, float) * 100.0
+    if om.shape[-1] == p.size:
+        return -H * om / p
+    if om.ndim > 1 and om.shape[-2] == p.size:
+        return -H * om / p[:, None]
+    raise ValueError("omega has no level axis matching plev")
+
+
+def cap_omega(lat0: float, plev, vbar=None, omega=None, tbar=None, vT=None) -> np.ndarray:
+    """Mean omega (Pa/s, > 0 down) over the polar cap poleward of lat0 (negative = southern), (..., plev), from what
+    happens on its edge alone. Without tbar and vT: the Eulerian mean; with them: the residual (TEM) mean, the motion
+    that carries a stratospheric warming down.
+
+    vbar  : [v] on lat0 (m/s, > 0 northward). By continuity the air that enters the cap above a level sinks through it:
+            omega = +-cos(phi0) int_top^p [v] dp / (a (1 - |sin phi0|)). Nothing is assumed to cross the edge above the
+            top level, so supply levels well above those read; for a circulation with its top at 1 hPa read below ~10.
+    omega : or the cap's own Eulerian mean, where a model provides omega directly (not both)
+    tbar, vT : [T] (K) and the eddy heat flux [v'T'] (K m/s) on lat0; they add -+cos(phi0) X / (a (1 - |sin phi0|)),
+            X = [v'theta'] / [theta]_p, by Gauss's theorem.
+
+    The edge form needs one latitude of data instead of the whole cap, and a zonal mean of v is less noisy than one of
+    omega. While waves carry heat poleward the Eulerian mean over the cap RISES and the residual mean sinks: shown
+    alone, the Eulerian one seems to contradict the warming. The eddy term divides by the stability, so read it in the
+    stratosphere (below ~300 hPa daily values are unreliable)."""
+    if (vbar is None) == (omega is None):
+        raise ValueError("give vbar or omega")
+    if (tbar is None) != (vT is None):
+        raise ValueError("tbar and vT go together")
+    side = 1.0 if lat0 > 0 else -1.0
+    phi = np.deg2rad(abs(float(lat0)))
+    if not 0 < phi < np.pi / 2:
+        raise ValueError("lat0 lies between the equator and a pole")
+    p = _p_axis(plev) * 100.0
+    fac = side * np.cos(phi) / (A_EARTH * (1 - np.sin(phi)))
+    if omega is None:
+        out = fac * _cumtrapz_from_top(np.asarray(vbar, float)[..., None], p)[..., 0]
+    else:
+        out = np.asarray(omega, float)
+    if tbar is not None:
+        pk = (P_REF * 100.0 / p) ** KAPPA
+        th_p = np.minimum(theta_p(np.asarray(tbar, float) * pk, p, axis=-1), -1e-7)
+        out = out - fac * np.asarray(vT, float) * pk / th_p
+    return out
 
 
 def downward_control(lat, plev, fhat, forcing, fhat_min: float = 1e-6) -> np.ndarray:

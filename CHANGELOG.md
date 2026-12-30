@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (0.7.0)
+
+### Added
+
+- **`quantmet.strat`**: the polar vortex on a map. `vortex_shape` gives its centre, aspect ratio and area, `vortex_centres`
+  the number of separate centres, and `vortex_state` whether it is centred, displaced, split or absent; either
+  hemisphere, from height or potential vorticity.
+- **`quantmet.tem.cap_omega`**: mean descent over the polar cap, Eulerian or residual, from the winds and heat flux on its
+  edge alone; `log_pressure_w` converts omega to m/s.
+- **`quantmet.conservation.aam_transport`**: the northward transport of angular momentum by the mean overturning, by the
+  waves and by the net mass flux; `transport_into_bands` gives what it leaves in each latitude band, to stand beside the
+  torques in `torque_budget`.
+
 ## Unreleased (0.6.0)
 
 ### Added

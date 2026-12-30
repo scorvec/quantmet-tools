@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from quantmet import strat as S
 from quantmet.strat import ssw_cp07
 
 days = np.arange("2000-10-01", "2001-06-01", dtype="datetime64[D]")
@@ -100,3 +101,60 @@ def test_missing_days_and_several_winters():
     assert r.season.tolist() == [2001, 2002]
     with pytest.raises(ValueError):
         ssw_cp07(u2, days2[::-1])
+
+
+# ---- the vortex on a map
+LAT = np.arange(90, -90.1, -1.5)
+LON = np.arange(0, 360, 1.5)
+EDGE = 30145.0
+
+
+def _low(*lows, base=30900.0):
+    """Heights with a round low (lat, lon, depth in m, radius in degrees of arc) at each place."""
+    z = np.full((LAT.size, LON.size), base)
+    la, lo = np.deg2rad(LAT)[:, None], np.deg2rad(LON)
+    for lat, lon, depth, radius in lows:
+        p, m = np.deg2rad(lat), np.deg2rad(lon)
+        arc = np.arccos(np.clip(np.sin(la) * np.sin(p) + np.cos(la) * np.cos(p) * np.cos(lo - m), -1, 1))
+        z = z - depth * np.exp(-((np.rad2deg(arc) / radius) ** 2))
+    return z
+
+
+def test_vortex_shape_of_round_lows():
+    z = np.stack([_low((90, 0, 2000, 20)), _low((70, 300, 2000, 12)), _low((90, 0, 100, 20))])
+    s = S.vortex_shape(z, LAT, LON, EDGE)
+    np.testing.assert_allclose(s.lat[:2], [90, 70], atol=0.2)
+    assert s.lon[1] == pytest.approx(300, abs=0.2)
+    stretch = 1 / np.cos(np.deg2rad(20 / 2)) ** 2  # of the equal-area projection 20 degrees from the pole
+    np.testing.assert_allclose(s.aspect[:2], [1.0, stretch], atol=0.005)
+    # inside where 755 = 2000 exp(-(r/12)^2): a cap of known radius (off the pole, where its rim cuts across rows)
+    r = np.deg2rad(12 * np.sqrt(np.log(2000 / 755)))
+    assert s.area[1] == pytest.approx(2 * np.pi * S.A_EARTH**2 * (1 - np.cos(r)), rel=0.02)
+    assert np.isnan(s.lat[2])
+    assert s.area[2] == 0
+
+
+def test_vortex_states_in_both_hemispheres_and_for_a_field_that_is_high_inside():
+    split = _low((65, 80, 2200, 11), (65, 260, 2000, 11))
+    z = np.stack([_low((86, 40, 2000, 20)), _low((58, 0, 2000, 14)), split, _low((90, 0, 50, 20))])
+    want = [S.VORTEX_STATES.index(k) for k in ("centred", "displaced", "split", "none")]
+    assert list(S.vortex_state(z, LAT, LON, EDGE, EDGE - 150)) == want
+    assert list(S.vortex_state(z[:, ::-1], LAT, LON, EDGE, EDGE - 150, lat_min=-30)) == want
+    assert list(S.vortex_state(-z, LAT, LON, -EDGE, -EDGE + 150, inside="above")) == want
+    assert S.vortex_shape(split, LAT, LON, EDGE).aspect > 1.8
+    south = S.vortex_shape(z[1][::-1], LAT, LON, EDGE, lat_min=-30)
+    assert south.lat == pytest.approx(-58, abs=0.5)
+
+
+def test_vortex_centres_join_over_the_date_line_and_the_pole():
+    for z in (_low((65, 0, 2000, 12)), _low((90, 0, 2000, 15))):
+        assert S.vortex_centres(z, LAT, LON, EDGE)[0] == 1
+    cells = LAT[:-1] - 0.75  # no row on the pole itself
+    bar = np.full((cells.size, LON.size), 1.0)
+    bar[(cells > 60)[:, None] & (np.abs((LON + 90) % 180 - 90) < 10)] = -1.0  # a band across the pole along 0 and 180E
+    assert S.vortex_centres(bar, cells, LON, 0.0)[0] == 1
+    two = _low((65, 80, 2200, 11), (65, 260, 1000, 8))
+    n, ratio = S.vortex_centres(two, LAT, LON, EDGE)
+    assert n == (2 if ratio >= 0.25 else 1)
+    assert 0 < ratio < 1
+    assert S.vortex_centres(two, LAT, LON, EDGE, frac=0.01)[0] == 2

@@ -164,6 +164,24 @@ b = C.torque_budget(times, m_rel + m_mass, {"mountain": tm, "friction": tf, "gra
 b["residual"]  # what the torques do not explain
 ```
 
+**The budget of a latitude band** needs what the winds carry across its edges:
+
+```python
+flux = C.aam_transport(u, v, plev * 100, ps, lat)  # "mean", "eddy", "relative", "planetary", N m
+C.transport_into_bands(flux["eddy"], lat, [20, 50, 90])  # what the waves leave in each band
+```
+
+**Is the vortex split, and is the air over the pole sinking?**
+
+```python
+from quantmet import strat, tem
+
+state = strat.vortex_state(z10, lat, lon, edge=30145, split_level=30145 - 150)  # (member, lat, lon)
+split = (state == strat.VORTEX_STATES.index("split")).mean()  # share of the members
+edge = tem.cap_omega(65, plev, vbar=v65, tbar=t65, vT=vt65)  # residual omega over 65-90N, Pa/s
+tem.log_pressure_w(edge, plev) * 1000  # mm/s, > 0 up
+```
+
 **Length of day**, from the winds and as measured:
 
 ```python

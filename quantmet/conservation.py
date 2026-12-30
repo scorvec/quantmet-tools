@@ -73,6 +73,8 @@ __all__ = [
     "band_integral",
     "box_integral",
     "torque_budget",
+    "aam_transport",
+    "transport_into_bands",
 ]
 
 
@@ -323,3 +325,49 @@ def torque_budget(times, aam, torques: dict) -> dict:
         out[name] = 0.5 * (q[1:] + q[:-1])
         total = total + out[name]
     return out | {"total": total, "residual": out["tendency"] - total}
+
+
+def aam_transport(u, v, p_pa, ps, lat) -> dict:
+    """Northward transport of angular momentum across each latitude circle, N m, (lat,), from u, v (lev, lat, lon) in
+    m/s on every longitude, p_pa and ps in Pa:
+
+        F = (2 pi a^2 cos^2 phi / g) int [ (u + Omega a cos phi) v ] dp
+
+    "mean"      : by the zonal-mean overturning, [u][v]
+    "eddy"      : by the waves, [u'v'], the larger outside the deep tropics
+    "relative"  : their sum, exactly the [u v] integral
+    "planetary" : Omega a cos phi times the net mass flux. In a day's analysis on pressure levels this is mostly the
+                  error of that mass flux, amplified: 1 cm/s of false column-mean [v] at 30 degrees is 8e18 N m, the size of a torque anomaly. Leave
+                  it out of a budget of the relative angular momentum (there the Coriolis term is a torque of its own), or
+                  balance the column's mass first.
+    Columns are cut at ps (layer_thickness) and zonal means weighted by the mass of each layer, so nothing extrapolated
+    below ground enters."""
+    lat = np.asarray(lat, float)
+    u, v = np.asarray(u, float), np.asarray(v, float)
+    dp = layer_thickness(p_pa, ps)
+    mass = dp.mean(-1)
+    c = np.cos(np.deg2rad(lat))
+    ring = 2 * np.pi * A_EARTH**2 * c**2 / G
+    mu, mv, muv = ((q * dp).mean(-1) for q in (u, v, u * v))
+    mean = np.divide(mu * mv, mass, out=np.zeros_like(mass), where=mass > 0).sum(0)
+    out = {"mean": ring * mean, "eddy": ring * (muv.sum(0) - mean)}
+    out["relative"] = out["mean"] + out["eddy"]
+    out["planetary"] = ring * OMEGA * A_EARTH * c * mv.sum(0)
+    return out
+
+
+def transport_into_bands(flux, lat, edges) -> np.ndarray:
+    """What a northward transport flux (..., lat) leaves in each latitude band, (..., nband): the inflow across its
+    southern edge less the outflow across its northern one, linear between rows and zero at the poles. The bands from
+    pole to pole add up to zero. N m, + = the band gains: in torque_budget it stands beside the torques of the band
+    (band_integral)."""
+    lat, f, e = np.asarray(lat, float), np.asarray(flux, float), np.asarray(edges, float)
+    if e.ndim != 1 or e.size < 2 or (np.diff(e) <= 0).any():
+        raise ValueError("edges ascend")
+    o = np.argsort(lat)
+    la, f = lat[o], f[..., o]
+    if -90 < e[0] < la[0] or la[-1] < e[-1] < 90:
+        raise ValueError("an edge lies beyond the outermost latitude")
+    at = np.apply_along_axis(lambda row: np.interp(e, la, row), -1, f)
+    at[..., np.abs(e) >= 90] = 0.0
+    return at[..., :-1] - at[..., 1:]

@@ -205,3 +205,42 @@ def test_theta_p_isothermal():
     exact = -KAPPA * th / p
     assert np.allclose(theta_p(th[:, None], p)[:, 0], exact, rtol=1e-10)
     assert np.allclose(theta_p(th[:, None, None], p, axis=0)[:, 0, 0], exact, rtol=1e-10)
+
+
+def test_cap_omega_equals_the_area_mean_of_the_full_circulation():
+    """The cap mean from the edge alone against the area mean of omega* from the whole streamfunction, both caps."""
+    lat = np.arange(-90, 90.01, 0.25)
+    p = np.geomspace(0.5, 1000, 160)
+    phi, x = np.deg2rad(lat), np.log(p / 0.5) / np.log(2000)
+    tbar = (225 + 40 * x**4)[:, None] - 12 * np.sin(phi) ** 2
+    vbar = 0.4 * np.sin(np.pi * 2 * x)[:, None] * np.sin(2 * phi)
+    vt = 25 * np.exp(-(((x - 0.5) / 0.2) ** 2))[:, None] * np.sin(2 * phi) * np.cos(phi)
+    for eddies in (False, True):
+        psi = tem.residual_streamfunction(lat, p, vbar, tbar, vt * eddies)
+        _, om = tem.residual_velocities(psi, lat, p)
+        for lat0 in (65.0, -60.0):
+            j = int(np.flatnonzero(np.isclose(lat, lat0))[0])
+            cap = lat >= lat0 if lat0 > 0 else lat <= lat0
+            w = np.cos(phi[cap])
+            w[np.isclose(lat[cap], lat0)] /= 2
+            full = (om[:, cap] * w).sum(1) / w.sum()
+            edge = dict(tbar=tbar[:, j], vT=vt[:, j]) if eddies else {}
+            got = tem.cap_omega(lat0, p, vbar=vbar[:, j], **edge)
+            np.testing.assert_allclose(got, full, atol=0.01 * np.abs(full).max())
+            euler = tem.cap_omega(lat0, p, vbar=vbar[:, j])
+            np.testing.assert_allclose(tem.cap_omega(lat0, p, omega=euler, **edge), got)
+
+
+def test_poleward_heat_flux_makes_the_residual_cap_mean_sink_in_both_hemispheres():
+    p = np.geomspace(1, 300, 40)
+    t = np.full((2, p.size), 220.0)  # a leading member axis
+    for lat0, flux in ((65, 20.0), (-65, -20.0)):
+        om = tem.cap_omega(lat0, p, omega=np.zeros_like(t), tbar=t, vT=np.full_like(t, flux))
+        assert om.shape == t.shape
+        assert (om > 0).all()
+        assert (tem.log_pressure_w(om, p) < 0).all()
+    # isothermal: theta_p = -kappa theta / p, so omega* p-independent up to p: w* = -H cos [v'T'] / (kappa T a (1 - sin))
+    exact = 7000 * np.cos(np.deg2rad(65)) * -20 / (tem.KAPPA * 220 * tem.A_EARTH * (1 - np.sin(np.deg2rad(65))))
+    np.testing.assert_allclose(tem.log_pressure_w(om, p), exact, rtol=1e-6)
+    with pytest.raises(ValueError, match="vbar or omega"):
+        tem.cap_omega(65, p)

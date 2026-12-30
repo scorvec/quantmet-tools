@@ -170,3 +170,47 @@ def test_torque_budget_closes_and_finds_a_missing_torque():
     assert np.abs(full["residual"]).max() < 1e-6 * b
     assert full["mid"][0] == np.datetime64("2020-01-01T03:00")
     np.testing.assert_allclose(C.torque_budget(times, aam, {"mountain": mtn})["residual"], b, rtol=1e-6)
+
+
+def _rossby_haurwitz(u0=15.0, amp=3e7):
+    """Nondivergent flow on the sphere, two tilted waves of wavenumber 3 (degrees 3 and 4) on a solid-body rotation:
+    u, v and the relative vorticity (lat, lon), all exact."""
+    phi, lam = np.deg2rad(LAT)[:, None], np.deg2rad(LON)[None, :]
+    s, c = np.sin(phi), np.cos(phi)
+    a = C.A_EARTH
+    u = u0 * c - amp / a * ((c**4 - 3 * c**2 * s**2) * np.cos(3 * lam) - 3 * c**2 * s * np.sin(3 * lam))
+    v = amp / a * 3 * c**2 * (-s * np.sin(3 * lam) + np.cos(3 * lam))
+    zeta = 2 * u0 * s / a - amp / a**2 * (20 * c**3 * s * np.cos(3 * lam) + 12 * c**3 * np.sin(3 * lam))
+    return u, v, zeta
+
+
+def test_transport_convergence_is_the_vorticity_flux():
+    """Without mountains, friction or divergence a band gains a cos(phi) [v zeta] per unit mass (the zonal momentum
+    equation), computed here from the vorticity, and that must be what the transport brings in."""
+    u, v, zeta = _rossby_haurwitz()
+    p = np.array([100, 300, 500, 700, 900], float) * 100
+    ps = np.full(u.shape, 1e5)
+    three = [np.broadcast_to(q, (p.size, *q.shape)) for q in (u, v)]
+    f = C.aam_transport(*three, p, ps, LAT)
+    edges = [-90, -60, -30, 0, 20, 40, 65, 90]
+    gain = C.transport_into_bands(f["relative"], LAT, edges)
+    density = C.A_EARTH * np.cos(np.deg2rad(LAT))[:, None] * v * zeta * 1e5 / C.G
+    np.testing.assert_allclose(gain, C.band_integral(density, LAT, LON, edges), atol=2e-3 * np.abs(gain).max())
+    assert abs(gain.sum()) < 1e-9 * np.abs(gain).max()
+    np.testing.assert_allclose(f["eddy"], f["relative"], atol=1e-6 * np.abs(f["eddy"]).max())  # no [v]
+    np.testing.assert_allclose(f["planetary"], 0, atol=1e-6 * np.abs(f["eddy"]).max())
+
+
+def test_transport_parts_add_up_over_mountains_and_the_planetary_term_scales():
+    rng = np.random.default_rng(2)
+    p = np.array([200, 400, 600, 800, 950], float) * 100
+    ps = rng.uniform(6e4, 1.02e5, (LAT.size, LON.size))
+    u, v = rng.normal(10, 5, (2, p.size, LAT.size, LON.size))
+    f = C.aam_transport(u, v, p, ps, LAT)
+    direct = (u * v * C.layer_thickness(p, ps)).sum(0).mean(-1)
+    ring = 2 * np.pi * C.A_EARTH**2 * np.cos(np.deg2rad(LAT)) ** 2 / C.G
+    np.testing.assert_allclose(f["relative"], ring * direct, rtol=1e-9)
+    one = C.aam_transport(np.zeros_like(u), np.full_like(v, 1e-2), p, np.full_like(ps, 1e5), LAT)
+    assert np.isclose(one["planetary"][LAT == 30][0] / 1e18, 7.86, rtol=0.01)
+    many = C.transport_into_bands(np.stack([f["relative"], 2 * f["relative"]]), LAT, [-30, 0, 30])
+    np.testing.assert_allclose(many[1], 2 * many[0])

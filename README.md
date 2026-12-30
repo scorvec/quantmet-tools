@@ -52,7 +52,7 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 
 | Module | What it computes |
 |---|---|
-| `tem` | transformed-Eulerian-mean diagnostics: residual circulation, E–P flux and divergence by wavenumber, downward control, eddy heat flux |
+| `tem` | transformed-Eulerian-mean diagnostics: residual circulation, E–P flux and divergence by wavenumber, downward control, eddy heat flux, polar-cap descent |
 | `epflux` | quasi-geostrophic E–P flux with a per-member ensemble path; Charney–Drazin propagation ceiling, refractive index |
 | `eliassen` | the circulation that waves or heating drive in a balanced vortex, and the wind and temperature changes left over |
 | `overturning` | Hadley cells (strength, core, edges) and the Walker circulation (strength, rising longitude) from mass streamfunctions |
@@ -62,7 +62,7 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `helmholtz` | velocity potential, streamfunction, divergent and rotational wind by spherical harmonics |
 | `gill` | steady Gill response to tropical heating from SST or rainfall |
 | `qbo` | the QBO zero-wind line |
-| `strat` | major sudden stratospheric warmings by the Charlton–Polvani rule (separation, final warming, end of record) |
+| `strat` | major sudden stratospheric warmings by the Charlton–Polvani rule (separation, final warming, end of record); the vortex on a map: centre, elongation, area, split or displaced |
 | `turbulence` | clear-air turbulence indices: shear, stability, imbalance and breaking mountain waves |
 | `mountain_wave` | steady linear mountain waves over a profile of wind and stability (Taylor–Goldstein) |
 | `wk_filter` | Wheeler–Kiladis space-time filtering of equatorial waves |
@@ -70,7 +70,7 @@ More examples: [quick starts](https://scorvec.com/quantmet-tools/quickstarts/). 
 | `tc` | ECMWF cyclone-track BUFR decoding, recurvature, outflow–jet interaction, Hart phase space |
 | `tc_detect` | closed-circulation cyclone candidates from sea-level pressure |
 | `ensemble` | ensemble sensitivity and member-group composites with FDR masking |
-| `conservation` | global dry-air mass, column water and energy, angular momentum and its torques: totals, maps, latitude bands, single mountain ranges, and the budget |
+| `conservation` | global dry-air mass, column water and energy, angular momentum and its torques: totals, maps, latitude bands, single mountain ranges, northward transport, and the budget |
 | `earth_rotation` | length of day from angular momentum and from UT1, with the zonal Earth tides removed |
 | `grid` | box means with longitude wrap, polar-cap means, cos-latitude or exact cell-area weights |
 | `dct_spectra` | kinetic-energy spectra on limited-area grids, spectral slope, effective resolution |
