@@ -22,14 +22,10 @@ pip install "quantmet-tools[tc]"           # + eccodes for ECMWF track BUFR, pys
 
 The package imports as `quantmet`. Python 3.10 to 3.13.
 
-**Version.** The code and documentation here are **0.7.0.dev0**; the latest release on PyPI is **0.4.6** (5 December 2026).
-Not yet in the release: the modules `turbulence`, `mountain_wave`, `eliassen`, `overturning` and `earth_rotation`, and
-newer functions of `conservation`, `tem`, `epflux`, `strat`, `stats`, `verify` and `degdays`
-([changelog](https://github.com/scorvec/quantmet-tools/blob/main/CHANGELOG.md)). To have them now:
-
-```bash
-pip install "quantmet-tools @ git+https://github.com/scorvec/quantmet-tools"
-```
+**Version.** The latest release is **0.7.0** (31 December 2026). New since 0.4.6, the release before it on PyPI: the modules
+`turbulence`, `mountain_wave`, `eliassen`, `overturning` and `earth_rotation`, and more functions in `conservation`, `tem`,
+`epflux`, `strat`, `stats`, `verify` and `degdays`
+([changelog](https://github.com/scorvec/quantmet-tools/blob/main/CHANGELOG.md)).
 
 Releases before 0.4.4 are not on PyPI; install one from its tag:
 `pip install "quantmet @ git+https://github.com/scorvec/quantmet-tools@v0.4.2"`.

@@ -8,8 +8,8 @@ authors:
 repository-code: "https://github.com/scorvec/quantmet-tools"
 url: "https://scorvec.com/quantmet-tools/"
 license: MIT
-version: "0.7.0.dev0"
-date-released: "2026-12-30"
+version: "0.7.0"
+date-released: "2026-12-31"
 abstract: >-
   A Python toolkit for diagnosing atmospheric model output: transformed-Eulerian-mean and Eliassen-Palm
   diagnostics, downward control, the balanced response of the polar vortex, the Hadley and Walker circulations,

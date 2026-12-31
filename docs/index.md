@@ -8,8 +8,7 @@ are general-purpose implementations written for the package. Each module is self
 documented with the numerical subtleties that matter in practice, and each
 has a test file in `tests/`, against analytic cases wherever one exists.
 
-These pages describe version 0.7.0.dev0, the code on GitHub, which is ahead of the release on PyPI:
-[installation](install.md) says how to get either.
+These pages describe version 0.7.0 ([installation](install.md)).
 
 | Module | What it does | Key references |
 |---|---|---|

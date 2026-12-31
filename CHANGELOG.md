@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.7.0)
+## 0.7.0 — 2026-12-31
 
 ### Added
 
@@ -13,7 +13,7 @@
   waves and by the net mass flux; `transport_into_bands` gives what it leaves in each latitude band, to stand beside the
   torques in `torque_budget`.
 
-## Unreleased (0.6.0)
+## 0.6.0 — 2026-12-30 (not on PyPI; part of 0.7.0)
 
 ### Added
 
@@ -33,7 +33,7 @@
   pooled over the field and the false discovery rate.
 - **`quantmet.degdays.fit_month_means`**: a smooth daily cycle whose monthly averages match twelve monthly means.
 
-## 0.5.0 — 2026-12-30 (not on PyPI)
+## 0.5.0 — 2026-12-30 (not on PyPI; part of 0.7.0)
 
 ### Added
 
