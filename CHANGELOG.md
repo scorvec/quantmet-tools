@@ -33,7 +33,7 @@
   pooled over the field and the false discovery rate.
 - **`quantmet.degdays.fit_month_means`**: a smooth daily cycle whose monthly averages match twelve monthly means.
 
-## 0.5.0 — 2026-12-30
+## 0.5.0 — 2026-12-30 (not on PyPI)
 
 ### Added
 

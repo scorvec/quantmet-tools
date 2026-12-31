@@ -102,3 +102,20 @@
   integral HDD of 1.83; they agree only when the whole day sits on one side
   of the base, so shoulder seasons are where they part. Expected degree days
   of N(μ, σ²) exceed the degree days of μ by up to 0.4 σ.
+- **A column's mass flux never sums to zero on pressure levels.** Some levels lie below the ground and the air above the top
+  one is left out, so a streamfunction summed downward carries the leftover into the lower half of the cells. The
+  meridional streamfunction takes the column-mean wind off every level first; the Walker one does not, because a
+  longitude's column has a real net flux.
+- **A Hadley cell is not a hemisphere.** Near a solstice the winter cell crosses the equator, so a maximum taken in each
+  hemisphere finds the same cell twice; and in summer the Ferrel cell, which has the sign of the other Hadley cell, is the
+  stronger. The second cell is looked for only across an edge where air rises.
+- **Downward control is the steady answer.** Under a new pulse of waves part of the force slows the wind and only the rest
+  drives the circulation; `eliassen` gives that split. The force must run on to the pole: one that stops at the last row with
+  data drives a circulation of its own at that edge.
+- **A mean of maps has no shape.** Two members with vortices displaced to opposite sides average to a centred one: classify
+  each member, then count. The edge value belongs to the dataset, as two reanalyses differ by tens of metres in their
+  mean 10 hPa height at 60°N.
+- **The planetary part of the angular momentum transport is mostly error in a day's analysis.** 1 cm/s of false column-mean
+  [v] at 30° is 8 × 10¹⁸ N m, the size of a torque anomaly. Balance the column's mass first, or leave that part out.
+- **Take the tides out of the length of day first.** The zonal Earth tides change it by several tenths of a millisecond at 9 to
+  28 days, as much as the weather does; and use changes or anomalies of angular momentum, never its absolute value.
